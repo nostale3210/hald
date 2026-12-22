@@ -10,21 +10,24 @@ import Data.Either (fromRight)
 import Data.List (isInfixOf)
 import Data.Maybe (isJust)
 import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesDirectoryExist, doesPathExist, findExecutable, getSymbolicLinkTarget, listDirectory, removeFile)
+import System.Directory.OsPath qualified as DirOs
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FileLock (SharedExclusive (Exclusive), lockFile, tryLockFile)
 import System.FilePath (takeDirectory, (</>))
 import System.IO (hIsTerminalDevice, hPutStrLn, stderr, stdout)
 import System.IO.Error (isDoesNotExistError)
+import System.OsPath (OsPath, decodeFS, encodeFS)
+import System.OsPath qualified as OsPath
 import System.Posix (executeFile, getRealUserID, raiseSignal, sigINT, sigTERM)
 import System.Posix.Files (FileStatus, createSymbolicLink, fileMode, getSymbolicLinkStatus, isDirectory, isSymbolicLink, setFileMode)
 import System.Process (readProcess, readProcessWithExitCode)
-import UnliftIO.Async (pooledForConcurrentlyN_)
+import UnliftIO.Async (forConcurrently_)
 
 data MessageContainer
   = MessageContainer {interactive :: Bool, channel :: Stm.TChan String}
 
-data WalkStrategy = Sequential | ParallelN Int
+data WalkStrategy = Sequential | ParallelN Int | ParallelMax
 
 data TreeAction = TreeAction
   { dirAction :: FilePath -> FileStatus -> IO (),
@@ -270,30 +273,107 @@ ioOrDefault def action = fromRight def <$> try @IOException action
 listDirSafe :: FilePath -> IO [FilePath]
 listDirSafe dir = ioOrDefault [] $ listDirectory dir
 
+listDirSafeOs :: OsPath -> IO [OsPath]
+listDirSafeOs dir = ioOrDefault [] $ DirOs.listDirectory dir
+
 tryStat :: FilePath -> IO (Maybe FileStatus)
 tryStat = safeCall . getSymbolicLinkStatus
 
-walk :: WalkStrategy -> TreeAction -> FilePath -> IO ()
-walk strategy action = dispatch
+walkTree :: WalkStrategy -> TreeAction -> FilePath -> IO ()
+walkTree Sequential action root = walkSequential action root
+walkTree (ParallelN n) action root = walkParallel n action root
+walkTree ParallelMax action root =
+  getNumCapabilities >>= \n -> walkParallel n action root
+
+walkSequential :: TreeAction -> FilePath -> IO ()
+walkSequential action root = walk root
   where
-    dispatch path = do
+    walk path = do
       mStat <- tryStat path
       case mStat of
         Nothing -> return ()
         Just s
-          | isDirectory s -> dirAction action path s >> walkDir path
+          | isDirectory s -> do
+              dirAction action path s
+              entries <- listDirSafe path
+              forM_ entries $ \entry -> do
+                let !child = path </> entry
+                walk child
           | isSymbolicLink s -> symAction action path s
           | otherwise -> fileAction action path s
-    walkDir dir = do
-      entries <- listDirSafe dir
-      let processEntry entry = dispatch (dir </> entry)
-      case strategy of
-        Sequential -> forM_ entries processEntry
-        ParallelN n -> pooledForConcurrentlyN_ n entries processEntry
+
+walkParallel :: Int -> TreeAction -> FilePath -> IO ()
+walkParallel n action root = do
+  queue <- Stm.newTQueueIO
+  pending <- Stm.newTVarIO (0 :: Int)
+  done <- Stm.newTVarIO False
+  rootOs <- encodeFS root
+
+  let chunkSize = 64 :: Int
+
+      queueRoot = Stm.atomically $ do
+        Stm.writeTQueue queue rootOs
+        Stm.modifyTVar' pending (+ 1)
+
+      finishOne = Stm.atomically $ do
+        p <- Stm.readTVar pending
+        let !p' = p - 1
+        Stm.writeTVar pending p'
+        when (p' == 0) $ Stm.writeTVar done True
+
+      queueChildren opath names = queueChunk 0 [] names
+        where
+          flushChunk [] = return ()
+          flushChunk chunk =
+            Stm.atomically $ do
+              mapM_ (Stm.writeTQueue queue) (reverse chunk)
+              Stm.modifyTVar' pending (+ length chunk)
+
+          queueChunk _ acc [] = flushChunk acc
+          queueChunk !k !acc (name : rest)
+            | k >= chunkSize = do
+                flushChunk acc
+                let !child = opath OsPath.</> name
+                queueChunk 1 [child] rest
+            | otherwise = do
+                let !child = opath OsPath.</> name
+                queueChunk (k + 1) (child : acc) rest
+
+      process opath = do
+        path <- decodeFS opath
+        mStat <- tryStat path
+        case mStat of
+          Nothing -> finishOne
+          Just s
+            | isDirectory s -> do
+                dirAction action path s
+                names <- listDirSafeOs opath
+                queueChildren opath names
+                finishOne
+            | isSymbolicLink s -> symAction action path s >> finishOne
+            | otherwise -> fileAction action path s >> finishOne
+
+      takeTask =
+        Stm.orElse
+          (Just <$> Stm.readTQueue queue)
+          ( do
+              finished <- Stm.readTVar done
+              unless finished Stm.retry
+              return Nothing
+          )
+
+      worker = do
+        mPath <- Stm.atomically takeTask
+        case mPath of
+          Nothing -> return ()
+          Just opath -> process opath >> worker
+
+  queueRoot
+  forConcurrently_ [1 .. max 1 n] (const worker)
 
 mirrorTree :: WalkStrategy -> FilePath -> (FilePath -> FilePath) -> IO ()
 mirrorTree strategy src mapPath =
-  walk strategy action src
+  walkTree strategy action src
   where
     action =
       TreeAction

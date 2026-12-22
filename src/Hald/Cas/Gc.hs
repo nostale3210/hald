@@ -9,7 +9,7 @@ import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
 import Hald.Space qualified as Space
-import Hald.Util (TreeAction (..), WalkStrategy (..))
+import Hald.Util (TreeAction (..), WalkStrategy (ParallelMax))
 import Hald.Util qualified as Util
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, removeDirectory, removeFile)
 import System.FilePath ((</>))
@@ -53,7 +53,7 @@ restoreStoreFlags conf =
 enableFsVerityOnCas :: Config.Config -> IO ()
 enableFsVerityOnCas conf = do
   let casDir = Config.haldPath conf </> "objects"
-  Util.walk (ParallelN 2) action casDir
+  Util.walkTree ParallelMax action casDir
   where
     action =
       TreeAction
@@ -116,7 +116,7 @@ deleteUnreferencedObjects conf referenced = do
   removeEmptyDirectories (Config.haldPath conf </> "objects")
 
 removeEmptyDirectories :: FilePath -> IO ()
-removeEmptyDirectories = Util.walk (ParallelN 2) action
+removeEmptyDirectories = Util.walkTree ParallelMax action
   where
     action =
       TreeAction

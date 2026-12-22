@@ -14,7 +14,7 @@ import Foreign.Marshal.Utils (fillBytes)
 import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import Foreign.Storable (poke, pokeByteOff)
 import Hald.Mount qualified as Mount
-import Hald.Util (TreeAction (..), WalkStrategy (..))
+import Hald.Util (TreeAction (..), WalkStrategy (ParallelMax))
 import Hald.Util qualified as Util
 import System.Posix.Files (accessTimeHiRes, fileGroup, fileMode, fileOwner, fileSize, getFileStatus, modificationTimeHiRes, setFileMode, setFileTimesHiRes, setOwnerAndGroup)
 
@@ -35,7 +35,7 @@ setMutable :: FilePath -> IO ()
 setMutable fp = Util.ioOrPass $ setFileFlag fp 0
 
 clearRecursiveImmutable :: FilePath -> IO ()
-clearRecursiveImmutable fp = Util.ioOrPass $ Util.walk (ParallelN 4) action fp
+clearRecursiveImmutable fp = Util.ioOrPass $ Util.walkTree ParallelMax action fp
   where
     action =
       TreeAction

@@ -105,8 +105,8 @@ syncState depPath = do
 collectFiles :: FilePath -> IO [FilePath]
 collectFiles root = do
   ref <- newTVarIO []
-  Util.walk
-    (ParallelN 2)
+  Util.walkTree
+    ParallelMax
     ( TreeAction
         { dirAction = \_ _ -> return (),
           symAction = \p s ->
@@ -186,11 +186,11 @@ syncDeploymentEtc containerMount conf dep = do
   Util.ioOrDie "Syncing deployment /etc" $ copyTree containerEtc depEtc
 
 copyTree :: FilePath -> FilePath -> IO ()
-copyTree src dst = Util.mirrorTree (ParallelN 2) src (\fp -> dst </> makeRelative src fp)
+copyTree src dst = Util.mirrorTree ParallelMax src (\fp -> dst </> makeRelative src fp)
 
 normalizeDepEtcTimestamps :: Config.Config -> Dep.Deployment -> IO ()
 normalizeDepEtcTimestamps conf dep =
-  Util.walk Sequential action (Dep.rootDirFor conf (Dep.identifier dep) <> "/etc")
+  Util.walkTree Sequential action (Dep.rootDirFor conf (Dep.identifier dep) <> "/etc")
   where
     action =
       TreeAction
