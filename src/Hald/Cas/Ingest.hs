@@ -4,81 +4,47 @@ module Hald.Cas.Ingest
   )
 where
 
-import Control.Monad (forM, forM_, unless)
+import Control.Monad (unless)
 import Data.ByteString.Char8 qualified as B8
 import Data.HashMap.Strict qualified as HashMap
-import Data.List (partition)
-import Data.Maybe (mapMaybe)
 import Hald.Cas.AssetMap (TreeEntry (..))
 import Hald.Cas.AssetMap qualified as AssetMap
 import Hald.Cas.Hash qualified as Hash
 import Hald.Container (findInLayers)
 import Hald.Lock qualified as Lock
+import Hald.Util (TreeAction (..), WalkStrategy (ParallelMax))
 import Hald.Util qualified as Util
-import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesFileExist, doesPathExist, listDirectory, removeFile, renameFile)
+import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesFileExist, doesPathExist, removeFile, renameFile)
 import System.FilePath (makeRelative, takeDirectory, (</>))
-import System.IO (Handle, IOMode (WriteMode), hClose, hPutStrLn, openTempFile, withFile)
-import System.Posix.Files (createLink, createSymbolicLink, fileSize, isDirectory, isRegularFile, isSymbolicLink, readSymbolicLink)
-import UnliftIO.Async (pooledMapConcurrently, pooledMapConcurrently_)
+import System.IO (hClose, openTempFile)
+import System.Posix.Files (createLink, createSymbolicLink, fileSize, readSymbolicLink)
+import UnliftIO.Async (pooledMapConcurrently_)
 
 ingestTree :: FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> IO ()
-ingestTree containerRoot subDir casDir outputPath layerDiffs =
-  withFile outputPath WriteMode $ \h ->
-    walkDirectory h srcDir srcDir casDir subDir layerDiffs
-  where
-    srcDir = containerRoot </> subDir
-
-walkDirectory :: Handle -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> IO ()
-walkDirectory h rootDir currentDir casDir subDir layerDiffs = do
-  contents <- listDirectory currentDir
-  classified <- forM contents $ \name -> do
-    let fullPath = currentDir </> name
-        relPath = makeRelative rootDir fullPath
-    mStat <- Util.tryStat fullPath
-    return (fullPath, relPath, mStat)
-
-  let valid = mapMaybe (\(fp, rp, ms) -> (fp,rp,) <$> ms) classified
-      (dirs3, rest1) = partition (\(_, _, s) -> isDirectory s) valid
-      (files3, rest2) = partition (\(_, _, s) -> isRegularFile s) rest1
-      (syms3, special3) = partition (\(_, _, s) -> isSymbolicLink s) rest2
-      isEmpty (_, _, s) = fileSize s == 0
-      (emptyFiles3, realFiles3) = partition isEmpty files3
-      (emptySpecial3, realSpecial3) = partition isEmpty special3
-      dropStatus = map (\(fp, rp, _) -> (fp, rp))
-      relOf (_, rp, _) = rp
-      dirs = dropStatus dirs3
-      files = dropStatus realFiles3
-      syms = dropStatus syms3
-      special = dropStatus realSpecial3
-
-  forM_ dirs $ \(fullPath, relPath) -> do
-    hPutStrLn h $ "D\t" <> relPath
-    walkDirectory h rootDir fullPath casDir subDir layerDiffs
-
-  forM_ (map relOf emptyFiles3 ++ map relOf emptySpecial3) $ \relPath ->
-    hPutStrLn h $ "E\t" <> relPath
-
-  hashedFiles <-
-    pooledMapConcurrently
-      ( \(fp, rp) ->
-          (rp,) <$> doHash fp rootDir subDir layerDiffs casDir
-      )
-      files
-  forM_ hashedFiles $ \(relPath, casPath) ->
-    hPutStrLn h $ "F\t" <> relPath <> "\t" <> casPath
-
-  forM_ syms $ \(fullPath, relPath) -> do
-    target <- readSymbolicLink fullPath
-    hPutStrLn h $ "S\t" <> relPath <> "\t" <> target
-
-  hashedSpecial <-
-    pooledMapConcurrently
-      ( \(fp, rp) ->
-          (rp,) <$> doHash fp rootDir subDir layerDiffs casDir
-      )
-      special
-  forM_ hashedSpecial $ \(relPath, casPath) ->
-    hPutStrLn h $ "F\t" <> relPath <> "\t" <> casPath
+ingestTree containerRoot subDir casDir outputPath layerDiffs = do
+  let root = containerRoot </> subDir
+  AssetMap.withAssetMapWriter outputPath $ \writeEntry -> do
+    let action =
+          TreeAction
+            { dirAction = \path _ ->
+                unless (path == root) $
+                  writeEntry
+                    (makeRelative root path)
+                    TreeDir,
+              symAction = \path _ -> do
+                target <- readSymbolicLink path
+                writeEntry
+                  (makeRelative root path)
+                  (TreeSymlink (B8.pack target)),
+              fileAction = \path st -> do
+                let rel = makeRelative root path
+                if fileSize st == 0
+                  then writeEntry rel TreeEmpty
+                  else do
+                    casRel <- doHash path rel subDir layerDiffs casDir
+                    writeEntry rel (TreeFile (B8.pack casRel))
+            }
+    Util.walkTree ParallelMax action root
 
 doHash :: FilePath -> FilePath -> FilePath -> [FilePath] -> FilePath -> IO FilePath
 doHash srcPath rootDir subDir layerDiffs casDir = do

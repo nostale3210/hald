@@ -3,13 +3,16 @@ module Hald.Cas.AssetMap
     AssetMap,
     loadAssetMap,
     referencedObjects,
+    withAssetMapWriter,
   )
 where
 
+import Control.Concurrent.MVar (newMVar, withMVar)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as B8
 import Data.HashMap.Strict qualified as HashMap
 import Data.HashSet qualified as HashSet
+import System.IO (Handle, IOMode (WriteMode), withFile)
 
 data TreeEntry
   = TreeDir
@@ -38,3 +41,18 @@ referencedObjects = HashMap.foldl' addReference HashSet.empty
     addReference refs entry = case entry of
       TreeFile casObject -> HashSet.insert casObject refs
       _ -> refs
+
+withAssetMapWriter :: FilePath -> ((FilePath -> TreeEntry -> IO ()) -> IO a) -> IO a
+withAssetMapWriter path body =
+  withFile path WriteMode $ \handle -> do
+    lock <- newMVar ()
+    body $ \rel entry ->
+      withMVar lock $ \_ ->
+        writeAssetRecord handle (B8.pack rel) entry
+
+writeAssetRecord :: Handle -> B8.ByteString -> TreeEntry -> IO ()
+writeAssetRecord handle path entry = case entry of
+  TreeDir -> B8.hPutStrLn handle $ B8.pack "D\t" <> path
+  TreeEmpty -> B8.hPutStrLn handle $ B8.pack "E\t" <> path
+  TreeSymlink target -> B8.hPutStrLn handle $ B8.pack "S\t" <> path <> B8.pack "\t" <> target
+  TreeFile casPath -> B8.hPutStrLn handle $ B8.pack "F\t" <> path <> B8.pack "\t" <> casPath
