@@ -3,7 +3,7 @@ module Hald.Create where
 import Control.Monad (filterM, forM_, when)
 import Data.List (nubBy)
 import Data.Maybe (fromMaybe, listToMaybe)
-import Hald.Cas.Ingest qualified as CAS
+import Hald.Cas qualified as Cas
 import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
@@ -159,8 +159,8 @@ syncDeploymentUsrCas containerMount conf dep layerDiffs = do
   Util.ensureDirExists casDir
   Util.ensureDirExists depUsr
   Util.ioOrDie "Creating canonical empty file" $ writeFile emptyFile ""
-  CAS.ingestTree containerMount "usr" casDir assetMapPath layerDiffs
-  CAS.deployTreeFromFile casDir depUsr emptyFile assetMapPath
+  Cas.ingestTree containerMount "usr" casDir assetMapPath layerDiffs
+  Cas.deployTreeFromFile casDir depUsr emptyFile assetMapPath
   Lock.setImmutable emptyFile
   Util.ioOrDie "Writing deployment marker" $ do
     let depMarker = depPath <> "/usr/.hald_dep"

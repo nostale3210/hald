@@ -4,8 +4,7 @@ import Control.Monad (when)
 import Data.List (isPrefixOf)
 import Data.Maybe (isJust, listToMaybe)
 import Hald.Assemble.Common qualified as Asm
-import Hald.Cas.Gc qualified as CasGc
-import Hald.Cas.Verify qualified as CasVer
+import Hald.Cas qualified as Cas
 import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
@@ -17,14 +16,14 @@ gcAssembly conf msgCont = do
   Util.printProgress msgCont "Performing CAS garbage collection..."
   allDeps <- Dep.getDeploymentsInt conf
   Asm.withHaldStoreUnmounted conf Lock.Simple $ do
-    CasGc.collectGarbage conf allDeps
-    CasGc.restoreStoreFlags conf
+    Cas.collectGarbage conf allDeps
+    Cas.restoreStoreFlags conf
 
 fsverityAssembly :: Config.Config -> Util.MessageContainer -> IO ()
 fsverityAssembly conf msgCont = do
   Util.printProgress msgCont "Enabling fs-verity on all CAS objects..."
   Asm.withHaldStoreUnmounted conf Lock.Simple $
-    CasGc.enableFsVerityOnCas conf
+    Cas.enableFsVerityOnCas conf
 
 verifyAssembly :: Config.Config -> Util.MessageContainer -> Dep.Deployment -> IO ()
 verifyAssembly conf msgCont dep = do
@@ -57,7 +56,7 @@ verifyDigest conf newDep mdigest = do
     extractDigestParam = listToMaybe . map (drop 12) . filter (isPrefixOf "hald.digest=") . words
     verify dep expected interactive = do
       Util.printInfo ("Expected digest: " <> expected) interactive
-      mCurrent <- CasVer.getDeploymentDigest conf dep
+      mCurrent <- Cas.getDeploymentDigest conf dep
       case mCurrent of
         Nothing -> Util.fatal "Couldn't calculate deployment digest, but one is expected"
         Just actual -> do

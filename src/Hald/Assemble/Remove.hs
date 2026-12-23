@@ -1,7 +1,7 @@
 module Hald.Assemble.Remove where
 
 import Hald.Assemble.Common qualified as Asm
-import Hald.Cas.Gc qualified as CasGc
+import Hald.Cas qualified as Cas
 import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
@@ -16,4 +16,4 @@ deploymentErasureAssembly conf msgCont dep = do
   Util.printProgress msgCont ("Removing deployment " <> show (Dep.identifier dep) <> "...")
   Asm.withHaldStoreUnmounted conf Lock.Rfl $ do
     Space.rmDep dep conf
-    CasGc.restoreStoreFlags conf
+    Cas.restoreStoreFlags conf

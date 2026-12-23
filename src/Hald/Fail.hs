@@ -9,7 +9,7 @@ import Control.Concurrent (myThreadId, throwTo)
 import Control.Exception (AsyncException (UserInterrupt), bracket_)
 import Control.Monad (unless)
 import Data.Maybe qualified
-import Hald.Cas.Gc qualified as CasGc
+import Hald.Cas qualified as Cas
 import Hald.Config qualified as Config
 import Hald.Container qualified as Container
 import Hald.Deployment qualified as Dep
@@ -41,6 +41,6 @@ cleanupOnError conf dep mMsgCont = do
 failAndCleanup :: Dep.Deployment -> Config.Config -> IO ()
 failAndCleanup dep conf = do
   unless (Dep.identifier dep == -1) $ Space.rmDep dep conf
-  CasGc.restoreStoreFlags conf
+  Cas.restoreStoreFlags conf
   Container.umountContainer "hald-root"
   Container.rmContainer "hald-root"

@@ -3,7 +3,7 @@ module Hald.Assemble.Gc where
 import Control.Monad (when)
 import Data.List (sort)
 import Hald.Assemble.Common qualified as Asm
-import Hald.Cas.Gc qualified as CasGc
+import Hald.Cas qualified as Cas
 import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
@@ -21,5 +21,5 @@ deploymentGcAssembly conf msgCont = do
     Space.rmDeps (Config.keepDeps conf) newAllDeps conf
     remainingDeps <- Dep.getDeploymentsInt conf
     when (sort allDeps /= sort remainingDeps) $
-      CasGc.collectGarbage conf remainingDeps
-    CasGc.restoreStoreFlags conf
+      Cas.collectGarbage conf remainingDeps
+    Cas.restoreStoreFlags conf

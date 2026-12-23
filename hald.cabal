@@ -34,6 +34,7 @@ library
   import:           warnings
   exposed-modules:
     Hald.App
+    Hald.Cas
 
   other-modules:
     Hald.Activate
