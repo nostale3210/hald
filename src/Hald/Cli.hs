@@ -44,7 +44,10 @@ data GlobalOpts = GlobalOpts
 
 data CasCommand = CasGc | CasFsverity | CasVerify Int
 
-data NativeCommand = NativeRun [String]
+data NativeCommand
+  = NativeRun [String]
+  | NativeInit (Maybe FilePath)
+  | NativeReset
 
 data Command
   = Dep
@@ -225,7 +228,7 @@ nativeOptions :: Parser Command
 nativeOptions = Native <$> hsubparser nativeSubcommands
 
 nativeSubcommands :: Mod CommandFields NativeCommand
-nativeSubcommands = nativeRunCommand
+nativeSubcommands = nativeRunCommand <> nativeInitCommand <> nativeResetCommand
 
 nativeRunCommand :: Mod CommandFields NativeCommand
 nativeRunCommand =
@@ -234,3 +237,22 @@ nativeRunCommand =
 nativeRunOptions :: Parser NativeCommand
 nativeRunOptions =
   NativeRun <$> some (strArgument (metavar "COMMAND [ARGS...]"))
+
+nativeInitCommand :: Mod CommandFields NativeCommand
+nativeInitCommand =
+  command "init" (info nativeInitOptions (progDesc "Initialize the native root"))
+
+nativeInitOptions :: Parser NativeCommand
+nativeInitOptions =
+  NativeInit
+    <$> optional
+      ( strOption
+          ( long "from-oci"
+              <> metavar "IMAGE"
+              <> help "Initialize native root from an OCI image"
+          )
+      )
+
+nativeResetCommand :: Mod CommandFields NativeCommand
+nativeResetCommand =
+  command "reset" (info (pure NativeReset) (progDesc "Reset the native root"))

@@ -10,6 +10,7 @@ import Hald.Cli qualified as Cli
 import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Diff qualified as Diff
+import Hald.Lock qualified as Lock
 import Hald.Native qualified as Native
 import Hald.Status qualified as Status
 import Hald.Util qualified as Util
@@ -80,9 +81,18 @@ assembleAction parser = do
     Cli.Status c -> Status.printDepStati conf0 c
     Cli.Diff x y -> Diff.printDiff x y conf0
     Cli.Native (Cli.NativeRun commandArgs) ->
-      Asm.withRootful conf0 inhibit (return Nothing) $ \_ _ -> do
-        exitCode <- Native.runNative conf0 commandArgs
-        exitWith exitCode
+      Asm.withRootful conf0 inhibit (return Nothing) $ \_ _ ->
+        Asm.withHaldStoreUnmounted conf0 Lock.Simple $ do
+          exitCode <- Native.runNative conf0 commandArgs
+          exitWith exitCode
+    Cli.Native (Cli.NativeInit mImage) ->
+      Asm.withRootful conf0 inhibit (return Nothing) $ \_ _ ->
+        Asm.withHaldStoreUnmounted conf0 Lock.Simple $
+          Native.initNative conf0 mImage
+    Cli.Native Cli.NativeReset ->
+      Asm.withRootful conf0 inhibit (return Nothing) $ \_ _ ->
+        Asm.withHaldStoreUnmounted conf0 Lock.Simple $
+          Native.resetNative conf0
   where
     inhibit = not $ Cli.optSystemd parser
     config =

@@ -8,6 +8,7 @@ where
 import Control.Monad (unless)
 import Hald.Config qualified as Config
 import Hald.Native.Chroot qualified as Chroot
+import Hald.Native.Init qualified as Init
 import Hald.Native.Sync qualified as Sync
 import Hald.Util qualified as Util
 import System.Directory (doesDirectoryExist)
