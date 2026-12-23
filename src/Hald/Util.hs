@@ -115,8 +115,9 @@ recursiveFileSearch :: FilePath -> FilePath -> IO [FilePath]
 recursiveFileSearch rootDir fileName = do
   ref <- Stm.newTVarIO []
   let match path =
-        when (takeFileName path == fileName) $
-          Stm.atomically $ Stm.modifyTVar' ref (path :)
+        when (takeFileName path == fileName)
+          $ Stm.atomically
+          $ Stm.modifyTVar' ref (path :)
       action =
         TreeAction
           { dirAction = \_ _ -> return (),

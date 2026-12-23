@@ -22,6 +22,19 @@ common warnings
 executable hald
   import:           warnings
   main-is:          Main.hs
+  build-depends:
+    , base                  >=4.18
+    , hald
+
+  hs-source-dirs:   app
+  default-language: GHC2021
+  ghc-options:      -static -O2 -optl-static -optl-pthread -threaded
+
+library
+  import:           warnings
+  exposed-modules:
+    Hald.App
+
   other-modules:
     Hald.Activate
     Hald.Assemble.Activate
@@ -49,7 +62,6 @@ executable hald
     Hald.Status
     Hald.Util
 
-  -- other-extensions:
   build-depends:
     , base                  >=4.18
     , blake3                >=0.3.1   && <0.4
@@ -67,4 +79,4 @@ executable hald
 
   hs-source-dirs:   src
   default-language: GHC2021
-  ghc-options:      -static -O2 -optl-static -optl-pthread -threaded
+  ghc-options:      -O2

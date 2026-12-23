@@ -1,4 +1,4 @@
-module Main where
+module Hald.App (run) where
 
 import Hald.Assemble.Activate as Asac
 import Hald.Assemble.Cas qualified as Ascas
@@ -14,8 +14,8 @@ import Hald.Status qualified as Status
 import Hald.Util qualified as Util
 import Options.Applicative (execParser)
 
-main :: IO ()
-main = assembleAction =<< execParser Cli.optsParser
+run :: IO ()
+run = assembleAction =<< execParser Cli.optsParser
 
 assembleAction :: Cli.GlobalOpts -> IO ()
 assembleAction parser = do
