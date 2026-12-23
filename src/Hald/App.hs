@@ -10,9 +10,11 @@ import Hald.Cli qualified as Cli
 import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Diff qualified as Diff
+import Hald.Native qualified as Native
 import Hald.Status qualified as Status
 import Hald.Util qualified as Util
 import Options.Applicative (execParser)
+import System.Exit (exitWith)
 
 run :: IO ()
 run = assembleAction =<< execParser Cli.optsParser
@@ -77,6 +79,10 @@ assembleAction parser = do
         (Ascas.verifyAssembly conf0)
     Cli.Status c -> Status.printDepStati conf0 c
     Cli.Diff x y -> Diff.printDiff x y conf0
+    Cli.Native (Cli.NativeRun commandArgs) ->
+      Asm.withRootful conf0 inhibit (return Nothing) $ \_ _ -> do
+        exitCode <- Native.runNative conf0 commandArgs
+        exitWith exitCode
   where
     inhibit = not $ Cli.optSystemd parser
     config =

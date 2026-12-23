@@ -1,5 +1,6 @@
 module Hald.Cli where
 
+import Control.Applicative (some)
 import Options.Applicative
   ( CommandFields,
     Mod,
@@ -22,6 +23,7 @@ import Options.Applicative
     optional,
     progDesc,
     short,
+    strArgument,
     strOption,
     switch,
     value,
@@ -42,6 +44,8 @@ data GlobalOpts = GlobalOpts
 
 data CasCommand = CasGc | CasFsverity | CasVerify Int
 
+data NativeCommand = NativeRun [String]
+
 data Command
   = Dep
       { updateFlag :: Bool,
@@ -61,6 +65,7 @@ data Command
   | Rm Int
   | Gc
   | Cas CasCommand
+  | Native NativeCommand
 
 optsParser :: ParserInfo GlobalOpts
 optsParser =
@@ -86,7 +91,7 @@ commandOptions =
       ( long "skip-systemd-inhibit"
           <> help "Don't invoke systemd-inhibit even if available"
       )
-    <*> hsubparser (depCommand <> activateCommand <> statusCommand <> diffCommand <> rmCommand <> gcCommand <> casCommand)
+    <*> hsubparser (depCommand <> activateCommand <> statusCommand <> diffCommand <> rmCommand <> gcCommand <> casCommand <> nativeCommand)
 
 depCommand :: Mod CommandFields Command
 depCommand =
@@ -211,3 +216,21 @@ casVerifyCommand =
         (CasVerify <$> argument positiveInt (metavar "ID"))
         (progDesc "Verify fsverity status of a deployment")
     )
+
+nativeCommand :: Mod CommandFields Command
+nativeCommand =
+  command "nt" (info nativeOptions (progDesc "Manage the native root"))
+
+nativeOptions :: Parser Command
+nativeOptions = Native <$> hsubparser nativeSubcommands
+
+nativeSubcommands :: Mod CommandFields NativeCommand
+nativeSubcommands = nativeRunCommand
+
+nativeRunCommand :: Mod CommandFields NativeCommand
+nativeRunCommand =
+  command "run" (info nativeRunOptions (progDesc "Run a command inside a chroot"))
+
+nativeRunOptions :: Parser NativeCommand
+nativeRunOptions =
+  NativeRun <$> some (strArgument (metavar "COMMAND [ARGS...]"))
