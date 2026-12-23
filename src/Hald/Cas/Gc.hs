@@ -12,29 +12,26 @@ import Hald.Space qualified as Space
 import Hald.Util (TreeAction (..), WalkStrategy (ParallelMax))
 import Hald.Util qualified as Util
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, removeDirectory, removeFile)
-import System.FilePath ((</>))
+import System.FilePath (makeRelative, (</>))
 import System.Posix.Files (isRegularFile)
-import UnliftIO.Async (pooledForConcurrently, pooledForConcurrentlyN_, pooledForConcurrently_)
-import UnliftIO.Concurrent (getNumCapabilities)
+import UnliftIO.Async (pooledForConcurrently, pooledForConcurrently_)
 
 forEachCasObject ::
   Config.Config ->
   (FilePath -> IO ()) ->
-  (FilePath -> FilePath -> FilePath -> IO ()) ->
+  (FilePath -> IO ()) ->
   IO ()
 forEachCasObject conf perPrefix perObject = do
-  threads <- getNumCapabilities
   let casDir = Config.haldPath conf </> "objects"
-      workThreads = max 1 $ div threads 2
+      action =
+        TreeAction
+          { dirAction = \p _ -> when (p /= casDir) $ perPrefix p,
+            symAction = \p _ -> perObject p,
+            fileAction = \p _ -> perObject p
+          }
   dirExists <- doesDirectoryExist casDir
-  when dirExists $ do
-    prefixes <- listDirectory casDir
-    pooledForConcurrentlyN_ 2 prefixes $ \p -> do
-      let casPath = casDir </> p
-      perPrefix casPath
-      objects <- listDirectory casPath
-      pooledForConcurrentlyN_ workThreads objects $ \o ->
-        perObject p casPath o
+  when dirExists $
+    Util.walkTree ParallelMax action casDir
 
 restoreStoreFlags :: Config.Config -> IO ()
 restoreStoreFlags conf =
@@ -44,8 +41,7 @@ restoreStoreFlags conf =
         pExists <- doesDirectoryExist casPath
         when pExists $ Lock.setImmutable casPath
     )
-    ( \_ casPath o -> do
-        let casObj = casPath </> o
+    ( \casObj -> do
         oExists <- doesFileExist casObj
         when oExists $ Lock.setImmutable casObj
     )
@@ -102,18 +98,19 @@ stillPresent conf depId =
 
 deleteUnreferencedObjects :: Config.Config -> HashSet.HashSet B8.ByteString -> IO ()
 deleteUnreferencedObjects conf referenced = do
+  let casDir = Config.haldPath conf </> "objects"
   forEachCasObject
     conf
     Lock.setMutable
-    ( \p casPath o -> do
-        let casObj = casPath </> o
-        when (not (HashSet.member (B8.pack (p </> o)) referenced)) $ do
+    ( \casObj -> do
+        let relPath = makeRelative casDir casObj
+        when (not (HashSet.member (B8.pack relPath) referenced)) $ do
           Lock.setMutable casObj
           catch
             (removeFile casObj)
             (\e -> Util.printInfo (show (e :: IOException)) (Config.interactive conf))
     )
-  removeEmptyDirectories (Config.haldPath conf </> "objects")
+  removeEmptyDirectories casDir
 
 removeEmptyDirectories :: FilePath -> IO ()
 removeEmptyDirectories = Util.walkTree ParallelMax action

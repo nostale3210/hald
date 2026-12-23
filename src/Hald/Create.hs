@@ -1,6 +1,5 @@
 module Hald.Create where
 
-import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
 import Control.Monad (filterM, forM_, when)
 import Data.List (nubBy)
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -95,32 +94,21 @@ syncState :: FilePath -> IO ()
 syncState depPath = do
   let depEtc = depPath <> "/etc"
   Util.ensureDirExists depEtc
-  files <- collectFiles "/etc"
   destExists <- doesDirectoryExist depPath
-  when destExists $
-    pooledForConcurrently_ files $ \p ->
-      syncSingle p depPath
+  when destExists $ do
+    let mapPath p = depPath <> p
+        action =
+          TreeAction
+            { dirAction = \_ _ -> return (),
+              symAction = \p s ->
+                when (modificationTime s /= 0) $
+                  Util.mirrorEntry mapPath p s,
+              fileAction = \p s ->
+                when (modificationTime s /= 0) $
+                  Util.mirrorEntry mapPath p s
+            }
+    Util.walkTree ParallelMax action "/etc"
   syncMinimumState depPath
-
-collectFiles :: FilePath -> IO [FilePath]
-collectFiles root = do
-  ref <- newTVarIO []
-  Util.walkTree
-    ParallelMax
-    ( TreeAction
-        { dirAction = \_ _ -> return (),
-          symAction = \p s ->
-            when (modificationTime s /= 0)
-              $ atomically
-              $ modifyTVar' ref (p :),
-          fileAction = \p s ->
-            when (modificationTime s /= 0)
-              $ atomically
-              $ modifyTVar' ref (p :)
-        }
-    )
-    root
-  readTVarIO ref
 
 syncSingleFile :: [FilePath] -> FilePath -> IO ()
 syncSingleFile files destination

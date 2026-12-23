@@ -4,17 +4,17 @@ import Control.Concurrent (forkIO, getNumCapabilities, threadDelay)
 import Control.Concurrent qualified as Conc
 import Control.Concurrent.STM qualified as Stm
 import Control.Exception (IOException, catch, handle, try)
-import Control.Monad (forM, forM_, forever, unless, void, when)
+import Control.Monad (forM_, forever, unless, void, when)
 import Data.ByteString.Char8 qualified as C
 import Data.Either (fromRight)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, sort)
 import Data.Maybe (isJust)
 import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesDirectoryExist, doesPathExist, findExecutable, getSymbolicLinkTarget, listDirectory, removeFile)
 import System.Directory.OsPath qualified as DirOs
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FileLock (SharedExclusive (Exclusive), lockFile, tryLockFile)
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (hIsTerminalDevice, hPutStrLn, stderr, stdout)
 import System.IO.Error (isDoesNotExistError)
 import System.OsPath (OsPath, decodeFS, encodeFS)
@@ -113,20 +113,18 @@ runProcess_ cmd args = void $ quietReadProcess cmd args ""
 
 recursiveFileSearch :: FilePath -> FilePath -> IO [FilePath]
 recursiveFileSearch rootDir fileName = do
-  dirContents <- listDirectory rootDir
-  matches <- forM dirContents recSearch
-  return (concat matches)
-  where
-    recSearch fp = do
-      let path = rootDir </> fp
-      pathIsDir <- doesDirectoryExist path
-      if not pathIsDir
-        && fileName == fp
-        then return [path]
-        else
-          if pathIsDir
-            then recursiveFileSearch path fileName
-            else return []
+  ref <- Stm.newTVarIO []
+  let match path =
+        when (takeFileName path == fileName) $
+          Stm.atomically $ Stm.modifyTVar' ref (path :)
+      action =
+        TreeAction
+          { dirAction = \_ _ -> return (),
+            symAction = \p _ -> match p,
+            fileAction = \p _ -> match p
+          }
+  walkTree ParallelMax action rootDir
+  sort <$> Stm.readTVarIO ref
 
 relabelSeLinuxPath :: FilePath -> FilePath -> FilePath -> IO ()
 relabelSeLinuxPath rootPath contexts bp = do
@@ -377,17 +375,32 @@ mirrorTree strategy src mapPath =
   where
     action =
       TreeAction
-        { dirAction = \p s -> do
-            let d = mapPath p
-            ensureDirExists d
-            setFileMode d (fileMode s),
-          symAction = \p _ -> do
-            let d = mapPath p
-            symTarget <- getSymbolicLinkTarget p
-            ensureDirExists (takeDirectory d)
-            createSymlink symTarget d,
-          fileAction = \p _ -> do
-            let d = mapPath p
-            ensureDirExists (takeDirectory d)
-            copyFileWithMetadata p d
+        { dirAction = \p s -> mirrorDirEntry mapPath p s,
+          symAction = \p s -> mirrorSymEntry mapPath p s,
+          fileAction = \p s -> mirrorFileEntry mapPath p s
         }
+
+mirrorEntry :: (FilePath -> FilePath) -> FilePath -> FileStatus -> IO ()
+mirrorEntry mapPath path status
+  | isDirectory status = mirrorDirEntry mapPath path status
+  | isSymbolicLink status = mirrorSymEntry mapPath path status
+  | otherwise = mirrorFileEntry mapPath path status
+
+mirrorDirEntry :: (FilePath -> FilePath) -> FilePath -> FileStatus -> IO ()
+mirrorDirEntry mapPath p s = do
+  let d = mapPath p
+  ensureDirExists d
+  setFileMode d (fileMode s)
+
+mirrorSymEntry :: (FilePath -> FilePath) -> FilePath -> FileStatus -> IO ()
+mirrorSymEntry mapPath p _ = do
+  let d = mapPath p
+  symTarget <- getSymbolicLinkTarget p
+  ensureDirExists (takeDirectory d)
+  createSymlink symTarget d
+
+mirrorFileEntry :: (FilePath -> FilePath) -> FilePath -> FileStatus -> IO ()
+mirrorFileEntry mapPath p _ = do
+  let d = mapPath p
+  ensureDirExists (takeDirectory d)
+  copyFileWithMetadata p d
