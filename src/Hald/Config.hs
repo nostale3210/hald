@@ -2,6 +2,7 @@ module Hald.Config where
 
 import Control.Exception (IOException, catch)
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
 import Hald.Source.Types (SourceKind (..))
 import Hald.Util qualified as Util
 import Text.Read (readMaybe)
@@ -30,7 +31,8 @@ data Config
     packageManager :: PackageManager,
     packageDB :: Maybe FilePath,
     maxThreads :: Int,
-    rootSource :: SourceKind
+    rootSource :: SourceKind,
+    nativePaths :: [FilePath]
   }
 
 defaultConfig :: Config
@@ -50,7 +52,8 @@ defaultConfig =
       packageManager = Unknown,
       packageDB = Nothing,
       maxThreads = 9999,
-      rootSource = OciImage
+      rootSource = OciImage,
+      nativePaths = []
     }
 
 usrLocalStatePath :: Config -> FilePath
@@ -90,7 +93,16 @@ applyConfigKeys = foldl' applyConfigKey
 
 applyConfigKey :: Config -> [String] -> Config
 applyConfigKey conf [] = conf
-applyConfigKey conf configKey = updateSingleKey conf (head configKey) (last configKey)
+applyConfigKey conf (key : values)
+  | key == "nativePaths" =
+      conf
+        { nativePaths =
+            Set.toList
+              ( Set.fromList
+                  (nativePaths conf <> filter (/= "=") values)
+              )
+        }
+  | otherwise = updateSingleKey conf key (last (key : values))
 
 updateSingleKey :: Config -> String -> String -> Config
 updateSingleKey conf key val =

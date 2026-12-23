@@ -60,6 +60,7 @@ library
     Hald.Mount
     Hald.Native
     Hald.Native.Chroot
+    Hald.Native.Sync
     Hald.Pe
     Hald.Source.Container
     Hald.Source.Native
