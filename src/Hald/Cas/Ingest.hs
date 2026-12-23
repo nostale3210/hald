@@ -4,6 +4,7 @@ module Hald.Cas.Ingest
   )
 where
 
+import Control.Exception (IOException, mask, onException, try)
 import Control.Monad (unless)
 import Data.ByteString.Char8 qualified as B8
 import Data.HashMap.Strict qualified as HashMap
@@ -14,9 +15,10 @@ import Hald.Container (findInLayers)
 import Hald.Lock qualified as Lock
 import Hald.Util (TreeAction (..), WalkStrategy (ParallelMax))
 import Hald.Util qualified as Util
-import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesFileExist, doesPathExist, removeFile, renameFile)
+import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesFileExist, doesPathExist, removeFile)
 import System.FilePath (makeRelative, takeDirectory, (</>))
 import System.IO (hClose, openTempFile)
+import System.IO.Error (isAlreadyExistsError)
 import System.Posix.Files (createLink, createSymbolicLink, fileSize, readSymbolicLink)
 import UnliftIO.Async (pooledMapConcurrently_)
 
@@ -47,7 +49,7 @@ ingestTree containerRoot subDir casDir outputPath layerDiffs = do
     Util.walkTree ParallelMax action root
 
 doHash :: FilePath -> FilePath -> FilePath -> [FilePath] -> FilePath -> IO FilePath
-doHash srcPath rootDir subDir layerDiffs casDir = do
+doHash srcPath relPath subDir layerDiffs casDir = do
   hashStr <- Hash.hashFile srcPath
   let prefix = take 2 hashStr
       destDir = casDir </> prefix
@@ -58,22 +60,31 @@ doHash srcPath rootDir subDir layerDiffs casDir = do
   unless destExists $ do
     (tmpPath, tmpHandle) <- openTempFile destDir ".hald_tmp"
     hClose tmpHandle
-    let relPath = makeRelative rootDir srcPath
-        layerPath = subDir </> relPath
-    mBacking <- findInLayers layerDiffs layerPath
-    case mBacking of
-      Just backing -> do
-        ok <- Lock.ficlone backing tmpPath
-        if ok
-          then Lock.copyMetadata srcPath tmpPath
-          else Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
-      Nothing -> Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
-    renameResult <- Util.safeCall $ renameFile tmpPath destPath
-    case renameResult of
-      Just _ -> do
-        Lock.enableFsVerity destPath
-        Lock.setImmutable destPath
-      Nothing -> removeFile tmpPath
+    let removeTmp = Util.ioOrPass $ removeFile tmpPath
+
+        prepare = do
+          let layerPath = subDir </> relPath
+          mBacking <- findInLayers layerDiffs layerPath
+          case mBacking of
+            Just backing -> do
+              ok <- Lock.ficlone backing tmpPath
+              if ok
+                then Lock.copyMetadata srcPath tmpPath
+                else Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
+            Nothing -> Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
+
+        publish = mask $ \restore -> do
+          linkResult <- restore (try @IOException $ createLink tmpPath destPath)
+          case linkResult of
+            Right () -> do
+              removeTmp
+              Lock.enableFsVerity destPath
+              Lock.setImmutable destPath
+            Left err
+              | isAlreadyExistsError err -> removeTmp
+              | otherwise -> ioError err
+
+    (prepare >> publish) `onException` removeTmp
   return (prefix </> hashStr)
 
 deployTreeFromFile :: FilePath -> FilePath -> FilePath -> FilePath -> IO ()
