@@ -35,6 +35,7 @@ library
   exposed-modules:
     Hald.App
     Hald.Cas
+    Hald.Source
 
   other-modules:
     Hald.Activate
@@ -59,6 +60,7 @@ library
     Hald.Lock
     Hald.Mount
     Hald.Pe
+    Hald.Source.Types
     Hald.Space
     Hald.Status
     Hald.Util
