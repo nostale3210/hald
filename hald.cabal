@@ -58,6 +58,8 @@ library
     Hald.Fail
     Hald.Lock
     Hald.Mount
+    Hald.Native
+    Hald.Native.Chroot
     Hald.Pe
     Hald.Source.Container
     Hald.Source.Native
