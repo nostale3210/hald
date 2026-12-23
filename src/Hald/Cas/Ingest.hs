@@ -11,7 +11,6 @@ import Data.HashMap.Strict qualified as HashMap
 import Hald.Cas.AssetMap (TreeEntry (..))
 import Hald.Cas.AssetMap qualified as AssetMap
 import Hald.Cas.Hash qualified as Hash
-import Hald.Container (findInLayers)
 import Hald.Lock qualified as Lock
 import Hald.Util (TreeAction (..), WalkStrategy (ParallelMax))
 import Hald.Util qualified as Util
@@ -86,6 +85,13 @@ doHash srcPath relPath subDir layerDiffs casDir = do
 
     (prepare >> publish) `onException` removeTmp
   return (prefix </> hashStr)
+
+findInLayers :: [FilePath] -> FilePath -> IO (Maybe FilePath)
+findInLayers [] _ = return Nothing
+findInLayers (dir : dirs) relPath = do
+  let candidate = dir </> relPath
+  exists <- doesFileExist candidate
+  if exists then return (Just candidate) else findInLayers dirs relPath
 
 deployTreeFromFile :: FilePath -> FilePath -> FilePath -> FilePath -> IO ()
 deployTreeFromFile casDir targetRoot emptyFile assetMapPath = do

@@ -52,7 +52,6 @@ library
     Hald.Cas.Verify
     Hald.Cli
     Hald.Config
-    Hald.Container
     Hald.Create
     Hald.Deployment
     Hald.Diff
@@ -60,6 +59,8 @@ library
     Hald.Lock
     Hald.Mount
     Hald.Pe
+    Hald.Source.Container
+    Hald.Source.Native
     Hald.Source.Types
     Hald.Space
     Hald.Status

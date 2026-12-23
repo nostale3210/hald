@@ -11,7 +11,6 @@ import Control.Monad (unless)
 import Data.Maybe qualified
 import Hald.Cas qualified as Cas
 import Hald.Config qualified as Config
-import Hald.Container qualified as Container
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
 import Hald.Mount qualified as Mount
@@ -42,5 +41,3 @@ failAndCleanup :: Dep.Deployment -> Config.Config -> IO ()
 failAndCleanup dep conf = do
   unless (Dep.identifier dep == -1) $ Space.rmDep dep conf
   Cas.restoreStoreFlags conf
-  Container.umountContainer "hald-root"
-  Container.rmContainer "hald-root"

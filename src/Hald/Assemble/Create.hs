@@ -7,10 +7,10 @@ import Hald.Assemble.Common qualified as Asm
 import Hald.Assemble.Gc qualified as Asgc
 import Hald.Cas qualified as Cas
 import Hald.Config qualified as Config
-import Hald.Container qualified as Container
 import Hald.Create qualified as Create
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
+import Hald.Source qualified as Source
 import Hald.Space qualified as Space
 import Hald.Util qualified as Util
 import System.FilePath ((</>))
@@ -22,7 +22,7 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
     if up
       then do
         Util.printInfo "Attempting to pull latest container image..." (Util.interactive msgCont)
-        Container.pullImage conf
+        Source.updateSource conf
       else return True
 
   existingDeps <- Dep.getDeploymentsInt conf
@@ -38,35 +38,34 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
           [] -> Nothing
           xs -> Just $ maximum xs
 
-    when build $ Container.buildImage conf
+    when build $ Source.buildSource conf
     let pbConf =
           if build
             then Config.applyConfigKey conf ["containerUri", Config.localTag conf]
             else conf
-    containerMount <- Container.mountContainer "hald-root" $ Config.containerUri pbConf
+    Source.withPreparedRoot pbConf (Dep.identifier newDep) $ \preparedRoot -> do
+      let sourceRoot = Source.preparedRootPath preparedRoot
+          layerDirs = Source.preparedLayerDirs preparedRoot
 
-    Create.createSkeleton (Dep.identifier newDep) pbConf uki backend
+      Create.createSkeleton (Dep.identifier newDep) pbConf uki backend
 
-    Util.printProgress msgCont "Syncing deployment usr..."
-    layerDiffs <- Container.getLayerInfo "hald-root"
-    Create.syncDeploymentUsr containerMount pbConf newDep linkSource layerDiffs
+      Util.printProgress msgCont "Syncing deployment usr..."
+      Create.syncDeploymentUsr sourceRoot pbConf newDep linkSource layerDirs
 
-    Util.printProgress msgCont "Syncing deployment etc..."
-    Create.syncDeploymentEtc containerMount pbConf newDep
+      Util.printProgress msgCont "Syncing deployment etc..."
+      Create.syncDeploymentEtc sourceRoot pbConf newDep
 
-    Util.printProgress msgCont "Normalizing container etc timestamps..."
-    Create.normalizeDepEtcTimestamps pbConf newDep
+      Util.printProgress msgCont "Normalizing container etc timestamps..."
+      Create.normalizeDepEtcTimestamps pbConf newDep
 
-    Util.printProgress msgCont ("Syncing system config... (Dropping state: " <> show keep <> ")")
-    Create.syncSystemConfig keep pbConf newDep
+      Util.printProgress msgCont ("Syncing system config... (Dropping state: " <> show keep <> ")")
+      Create.syncSystemConfig keep pbConf newDep sourceRoot
 
-    unless (isNothing (Config.packageDB pbConf)) $
-      Create.getPackageDB containerMount pbConf newDep
-    Container.umountContainer "hald-root"
+      unless (isNothing (Config.packageDB pbConf)) $
+        Create.getPackageDB sourceRoot pbConf newDep
 
-    Util.printProgress msgCont "Writing lockfile..."
-    Create.writeLockfile pbConf newDep
-    Container.rmContainer "hald-root"
+      Util.printProgress msgCont "Writing lockfile..."
+      Create.writeLockfile pbConf newDep
 
     Util.printProgress msgCont "Placing kernel and initramfs..."
     if uki

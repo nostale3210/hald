@@ -1,19 +1,52 @@
-module Hald.Container where
+module Hald.Source.Container
+  ( withPreparedRoot,
+    updateSource,
+    buildSource,
+  )
+where
 
+import Control.Exception (bracket, onException)
 import Hald.Config qualified as Config
+import Hald.Source.Types (PreparedRoot (..))
 import Hald.Util qualified as Util
-import System.Directory (doesFileExist)
-import System.FilePath ((</>))
 import System.Process (callProcess, readProcess)
 
-mountContainer :: String -> String -> IO FilePath
-mountContainer podName podUri =
+withPreparedRoot :: Config.Config -> Int -> (PreparedRoot -> IO a) -> IO a
+withPreparedRoot conf _ action =
+  bracket
+    (mountContainer "hald-root" (Config.containerUri conf))
+    ( \_ -> do
+        umountContainer "hald-root"
+        rmContainer "hald-root"
+    )
+    ( \mountPath -> do
+        layerDirs <- getLayerInfo "hald-root"
+        action
+          PreparedRoot
+            { preparedRootPath = mountPath,
+              preparedLayerDirs = layerDirs
+            }
+    )
+
+createContainer :: String -> String -> IO ()
+createContainer podName podUri =
   Util.ioOrDie
     "Creating container"
     (Util.runProcess_ "podman" ["create", "--replace", "--name", podName, podUri])
-    >> Util.ioOrDie
-      "Mounting container"
-      (Util.quietReadProcess "podman" ["mount", "hald-root"] "")
+
+mountContainer :: String -> String -> IO FilePath
+mountContainer podName podUri = do
+  createContainer podName podUri
+  Util.ioOrDie
+    "Mounting container"
+    (Util.quietReadProcess "podman" ["mount", podName] "")
+    `onException` rmContainer podName
+
+updateSource :: Config.Config -> IO Bool
+updateSource = pullImage
+
+buildSource :: Config.Config -> IO ()
+buildSource = buildImage
 
 umountContainer :: String -> IO ()
 umountContainer podName =
@@ -72,10 +105,3 @@ getLayerInfo name = do
           ""
       )
   return $ filter (not . null) $ Util.splitOnChar ':' lower
-
-findInLayers :: [FilePath] -> FilePath -> IO (Maybe FilePath)
-findInLayers [] _ = return Nothing
-findInLayers (d : ds) relPath = do
-  let candidate = d </> relPath
-  e <- doesFileExist candidate
-  if e then return (Just candidate) else findInLayers ds relPath

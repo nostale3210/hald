@@ -42,8 +42,8 @@ createBootEntry depId conf = do
 generateBootEntry :: Int -> String -> String
 generateBootEntry depId = Util.replaceString "INSERT_DEPLOYMENT" (show depId)
 
-syncSystemConfig :: Bool -> Config.Config -> Dep.Deployment -> IO ()
-syncSystemConfig dropState conf dep = do
+syncSystemConfig :: Bool -> Config.Config -> Dep.Deployment -> FilePath -> IO ()
+syncSystemConfig dropState conf dep sourceRoot = do
   let depPath = Dep.rootDirFor conf (Dep.identifier dep)
       sysFiles = ["passwd", "shadow", "group", "gshadow"]
   if dropState
@@ -51,7 +51,9 @@ syncSystemConfig dropState conf dep = do
     else syncState depPath
   Util.ioOrDie "Syncing system config" $
     forM_ sysFiles $ \name ->
-      Util.runProcess_ "podman" ["cp", "hald-root:/etc/" <> name, depPath <> "/.tmp." <> name]
+      copyFile
+        (sourceRoot </> "etc" </> name)
+        (depPath <> "/.tmp." <> name)
   forM_ sysFiles $ \name -> do
     mergeFiles ("/etc/" <> name) (depPath <> "/.tmp." <> name) (depPath <> "/etc/" <> name)
     removeTmpFile (depPath <> "/.tmp." <> name)
@@ -129,19 +131,19 @@ syncSingle :: FilePath -> FilePath -> IO ()
 syncSingle path target = Util.mirrorTree Sequential path (\fp -> target <> fp)
 
 syncDeploymentUsr :: FilePath -> Config.Config -> Dep.Deployment -> Maybe Int -> [FilePath] -> IO ()
-syncDeploymentUsr containerMount conf dep linkSource layerDiffs = do
+syncDeploymentUsr sourceRoot conf dep linkSource layerDiffs = do
   case Dep.backend dep of
-    Dep.Hardlink -> syncDeploymentUsrHardlink containerMount conf dep linkSource
-    Dep.Cas -> syncDeploymentUsrCas containerMount conf dep layerDiffs
+    Dep.Hardlink -> syncDeploymentUsrHardlink sourceRoot conf dep linkSource
+    Dep.Cas -> syncDeploymentUsrCas sourceRoot conf dep layerDiffs
   Util.ensureDirExists
     (Dep.rootDirFor conf (Dep.identifier dep) </> "usr/local")
 
 syncDeploymentUsrHardlink :: FilePath -> Config.Config -> Dep.Deployment -> Maybe Int -> IO ()
-syncDeploymentUsrHardlink containerMount conf dep linkSource = do
+syncDeploymentUsrHardlink sourceRoot conf dep linkSource = do
   let depPath = Dep.rootDirFor conf (Dep.identifier dep)
       depUsr = depPath <> "/usr"
   Util.ensureDirExists depUsr
-  let rsyncArgs = ["-aHlx", containerMount <> "/usr/", depUsr <> "/"]
+  let rsyncArgs = ["-aHlx", sourceRoot <> "/usr/", depUsr <> "/"]
       rsyncCmd = case linkSource of
         Just src -> rsyncArgs <> ["--link-dest=../../" <> show src <> "/usr"]
         Nothing -> rsyncArgs
@@ -150,7 +152,7 @@ syncDeploymentUsrHardlink containerMount conf dep linkSource = do
     writeFile (depPath <> "/usr/.hald_dep") (show (Dep.identifier dep))
 
 syncDeploymentUsrCas :: FilePath -> Config.Config -> Dep.Deployment -> [FilePath] -> IO ()
-syncDeploymentUsrCas containerMount conf dep layerDiffs = do
+syncDeploymentUsrCas sourceRoot conf dep layerDiffs = do
   let depPath = Dep.rootDirFor conf (Dep.identifier dep)
       casDir = Config.haldPath conf <> "/objects"
       depUsr = depPath <> "/usr"
@@ -159,7 +161,7 @@ syncDeploymentUsrCas containerMount conf dep layerDiffs = do
   Util.ensureDirExists casDir
   Util.ensureDirExists depUsr
   Util.ioOrDie "Creating canonical empty file" $ writeFile emptyFile ""
-  Cas.ingestTree containerMount "usr" casDir assetMapPath layerDiffs
+  Cas.ingestTree sourceRoot "usr" casDir assetMapPath layerDiffs
   Cas.deployTreeFromFile casDir depUsr emptyFile assetMapPath
   Lock.setImmutable emptyFile
   Util.ioOrDie "Writing deployment marker" $ do
@@ -168,12 +170,12 @@ syncDeploymentUsrCas containerMount conf dep layerDiffs = do
     Lock.setImmutable depMarker
 
 syncDeploymentEtc :: FilePath -> Config.Config -> Dep.Deployment -> IO ()
-syncDeploymentEtc containerMount conf dep = do
+syncDeploymentEtc sourceRoot conf dep = do
   let depPath = Dep.rootDirFor conf (Dep.identifier dep)
       depEtc = depPath <> "/etc"
-      containerEtc = containerMount <> "/etc"
+      sourceEtc = sourceRoot <> "/etc"
   Util.ensureDirExists depEtc
-  Util.ioOrDie "Syncing deployment /etc" $ copyTree containerEtc depEtc
+  Util.ioOrDie "Syncing deployment /etc" $ copyTree sourceEtc depEtc
 
 copyTree :: FilePath -> FilePath -> IO ()
 copyTree src dst = Util.mirrorTree ParallelMax src (\fp -> dst </> makeRelative src fp)
@@ -264,7 +266,7 @@ installUki conf deployment mDigest = do
     Nothing -> Util.fatal $ "No UKI path supplied for deployment " <> show (Dep.identifier deployment)
 
 getPackageDB :: FilePath -> Config.Config -> Dep.Deployment -> IO ()
-getPackageDB containerPath conf dep =
+getPackageDB sourceRoot conf dep =
   Util.ioOrDie "Fetching package database" $
     Util.ensureDirExists
       ( Dep.rootDirFor conf (Dep.identifier dep)
@@ -274,7 +276,7 @@ getPackageDB containerPath conf dep =
       >> Util.runProcess_
         "rsync"
         [ "-a",
-          containerPath <> fromMaybe "" (Config.packageDB conf),
+          sourceRoot <> fromMaybe "" (Config.packageDB conf),
           fromMaybe "" (Dep.rootDir dep) <> "/" <> takeDirectory (fromMaybe "" (Config.packageDB conf)) <> "/"
         ]
 

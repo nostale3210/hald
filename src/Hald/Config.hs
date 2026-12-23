@@ -2,6 +2,7 @@ module Hald.Config where
 
 import Control.Exception (IOException, catch)
 import Data.Maybe (fromMaybe)
+import Hald.Source.Types (SourceKind (..))
 import Hald.Util qualified as Util
 import Text.Read (readMaybe)
 
@@ -28,7 +29,8 @@ data Config
     interactive :: Bool,
     packageManager :: PackageManager,
     packageDB :: Maybe FilePath,
-    maxThreads :: Int
+    maxThreads :: Int,
+    rootSource :: SourceKind
   }
 
 defaultConfig :: Config
@@ -47,11 +49,21 @@ defaultConfig =
       interactive = False,
       packageManager = Unknown,
       packageDB = Nothing,
-      maxThreads = 9999
+      maxThreads = 9999,
+      rootSource = OciImage
     }
 
 usrLocalStatePath :: Config -> FilePath
 usrLocalStatePath conf = rootDir conf <> "/var/lib/hald/usr-local"
+
+nativeDir :: Config -> FilePath
+nativeDir conf = haldPath conf <> "/nt"
+
+nativeRootPath :: Config -> FilePath
+nativeRootPath conf = nativeDir conf <> "/root"
+
+nativeSyncPath :: Config -> FilePath
+nativeSyncPath conf = nativeDir conf <> "/nt.sync"
 
 getUserConfig :: Config -> IO String
 getUserConfig conf = do
@@ -111,7 +123,14 @@ updateSingleKey conf key val =
     "packageManager" -> conf {packageManager = selectPm val}
     "packageDB" -> conf {packageDB = Just val}
     "maxThreads" -> conf {maxThreads = fromMaybe (maxThreads conf) (readMaybe val)}
+    "rootSource" -> conf {rootSource = selectRootSource val}
     _ -> conf
+
+selectRootSource :: String -> SourceKind
+selectRootSource source =
+  case source of
+    "native" -> Native
+    _ -> OciImage
 
 selectPm :: String -> PackageManager
 selectPm strMgr =
