@@ -50,6 +50,9 @@ defaultConfig =
       maxThreads = 9999
     }
 
+usrLocalStatePath :: Config -> FilePath
+usrLocalStatePath conf = rootDir conf <> "/var/lib/hald/usr-local"
+
 getUserConfig :: Config -> IO String
 getUserConfig conf = do
   configExists <- Util.pathExists $ configPath conf <> "/hald.conf"

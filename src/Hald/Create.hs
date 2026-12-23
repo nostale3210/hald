@@ -129,10 +129,12 @@ syncSingle :: FilePath -> FilePath -> IO ()
 syncSingle path target = Util.mirrorTree Sequential path (\fp -> target <> fp)
 
 syncDeploymentUsr :: FilePath -> Config.Config -> Dep.Deployment -> Maybe Int -> [FilePath] -> IO ()
-syncDeploymentUsr containerMount conf dep linkSource layerDiffs =
+syncDeploymentUsr containerMount conf dep linkSource layerDiffs = do
   case Dep.backend dep of
     Dep.Hardlink -> syncDeploymentUsrHardlink containerMount conf dep linkSource
     Dep.Cas -> syncDeploymentUsrCas containerMount conf dep layerDiffs
+  Util.ensureDirExists
+    (Dep.rootDirFor conf (Dep.identifier dep) </> "usr/local")
 
 syncDeploymentUsrHardlink :: FilePath -> Config.Config -> Dep.Deployment -> Maybe Int -> IO ()
 syncDeploymentUsrHardlink containerMount conf dep linkSource = do

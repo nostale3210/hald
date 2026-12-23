@@ -21,6 +21,7 @@ deploymentActivationAssembly conf mdigest msgCont newDep = do
   Activate.activateNewRoot
     (Config.rootDir conf)
     (Config.haldPath conf)
+    (Config.usrLocalStatePath conf)
     newDep
   Mount.roRemountDir Mount.Rw $ root <> "etc"
   where

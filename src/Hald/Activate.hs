@@ -42,9 +42,11 @@ releasePrepMounts newRoot usrMounted etcMounted = do
   when etcMounted $ Lock.umountDirForcibly Lock.Simple (newRoot <> "/etc")
 
 releaseActiveMounts :: FilePath -> Bool -> Bool -> IO ()
-releaseActiveMounts root usrMounted etcMounted = do
-  when usrMounted $ Lock.umountDirForcibly Lock.Fl (root <> "/usr")
-  when etcMounted $ Lock.umountDirForcibly Lock.Fl (root <> "/etc")
+releaseActiveMounts root usrMounted etcMounted =
+  void $
+    concurrently
+      (when usrMounted $ Lock.umountDirForcibly Lock.Fl (root <> "/usr"))
+      (when etcMounted $ Lock.umountDirForcibly Lock.Fl (root <> "/etc"))
 
 swapMountsBeneath :: FilePath -> FilePath -> FilePath -> Bool -> Bool -> Bool -> IO ()
 swapMountsBeneath root hp newRoot usrMounted etcMounted useBeneath =
@@ -62,8 +64,15 @@ swapMountsBeneath root hp newRoot usrMounted etcMounted useBeneath =
             releaseActiveMounts root usrMounted etcMounted
         )
 
-activateNewRoot :: FilePath -> FilePath -> Dep.Deployment -> IO ()
-activateNewRoot root hp newDep = do
+mountUsrLocal :: FilePath -> FilePath -> IO ()
+mountUsrLocal root statePath = do
+  let target = root <> "/usr/local"
+  mounted <- Mount.isMountpoint target
+  unless mounted $
+    Mount.bindMount statePath target
+
+activateNewRoot :: FilePath -> FilePath -> FilePath -> Dep.Deployment -> IO ()
+activateNewRoot root hp usrLocalState newDep = do
   oldId <- Dep.getCurrentDeploymentId root
   let newId = Dep.identifier newDep
       signals = addSignal sigTERM . addSignal sigINT $ emptySignalSet
@@ -73,6 +82,7 @@ activateNewRoot root hp newDep = do
     etcMounted <- Mount.isMountpoint $ root <> "/etc"
     useBeneath <- Util.hasMountBeneath
 
+    Util.ensureDirExists usrLocalState
     Mount.privateMount hp
     blockSignals signals
 
@@ -81,6 +91,7 @@ activateNewRoot root hp newDep = do
       unless etcMounted $ Mount.bindMount (newRoot <> "/etc") (root <> "/etc")
       when (usrMounted || etcMounted) $
         swapMountsBeneath root hp newRoot usrMounted etcMounted useBeneath
+      mountUsrLocal root usrLocalState
 
     unblockSignals signals
 
