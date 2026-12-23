@@ -11,6 +11,7 @@ import Hald.Create qualified as Create
 import Hald.Deployment qualified as Dep
 import Hald.Lock qualified as Lock
 import Hald.Source qualified as Source
+import Hald.Source.Types (SourceKind (..))
 import Hald.Space qualified as Space
 import Hald.Util qualified as Util
 import System.FilePath ((</>))
@@ -21,7 +22,12 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
   updated <-
     if up
       then do
-        Util.printInfo "Attempting to pull latest container image..." (Util.interactive msgCont)
+        case Config.rootSource conf of
+          OciImage ->
+            Util.printInfo
+              "Attempting to pull latest container image..."
+              (Util.interactive msgCont)
+          Native -> return ()
         Source.updateSource conf
       else return True
 
