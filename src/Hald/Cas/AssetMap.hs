@@ -47,8 +47,9 @@ withAssetMapWriter path body =
   withFile path WriteMode $ \handle -> do
     lock <- newMVar ()
     body $ \rel entry ->
-      withMVar lock $ \_ ->
-        writeAssetRecord handle (B8.pack rel) entry
+      let !key = B8.pack rel
+       in withMVar lock $ \_ ->
+            writeAssetRecord handle key entry
 
 writeAssetRecord :: Handle -> B8.ByteString -> TreeEntry -> IO ()
 writeAssetRecord handle path entry = case entry of
