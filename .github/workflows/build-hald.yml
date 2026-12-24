@@ -11,6 +11,7 @@ on:
     branches:
       - "main"
     paths:
+      - 'app/**'
       - 'src/**'
       - 'utils/**'
       - 'Containerfile'
@@ -82,6 +83,7 @@ jobs:
             --mount type=bind,src=CHANGELOG.md,dst=/CHANGELOG.md \
             --mount type=bind,src=LICENSE,dst=/LICENSE \
             --mount type=bind,src=src,dst=/src \
+            --mount type=bind,src=app,dst=/app \
             --mount type=bind,src=utils,dst=/utils \
             quay.io/podman/stable:latest
           podman start build
