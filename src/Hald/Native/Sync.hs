@@ -131,10 +131,11 @@ removeStale conf oldEntries newEntries =
     case mStat of
       Nothing -> return ()
       Just status -> do
-        result <- try @IOException $
-          if isDirectory status
-            then removeDirectory destination
-            else removeFile destination
+        result <-
+          try @IOException $
+            if isDirectory status
+              then removeDirectory destination
+              else removeFile destination
         case result of
           Left err ->
             Util.printInfo

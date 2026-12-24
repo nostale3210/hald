@@ -12,7 +12,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as B8
 import Data.HashMap.Strict qualified as HashMap
 import Data.HashSet qualified as HashSet
-import System.IO (Handle, IOMode (WriteMode), withFile)
+import System.IO (BufferMode (BlockBuffering), IOMode (WriteMode), hSetBuffering, withFile)
 
 data TreeEntry
   = TreeDir
@@ -45,15 +45,23 @@ referencedObjects = HashMap.foldl' addReference HashSet.empty
 withAssetMapWriter :: FilePath -> ((FilePath -> TreeEntry -> IO ()) -> IO a) -> IO a
 withAssetMapWriter path body =
   withFile path WriteMode $ \handle -> do
+    hSetBuffering handle (BlockBuffering Nothing)
     lock <- newMVar ()
     body $ \rel entry ->
-      let !key = B8.pack rel
+      let !line = formatAssetRecord (B8.pack rel) entry
        in withMVar lock $ \_ ->
-            writeAssetRecord handle key entry
+            BS.hPut handle line
 
-writeAssetRecord :: Handle -> B8.ByteString -> TreeEntry -> IO ()
-writeAssetRecord handle path entry = case entry of
-  TreeDir -> B8.hPutStrLn handle $ B8.pack "D\t" <> path
-  TreeEmpty -> B8.hPutStrLn handle $ B8.pack "E\t" <> path
-  TreeSymlink target -> B8.hPutStrLn handle $ B8.pack "S\t" <> path <> B8.pack "\t" <> target
-  TreeFile casPath -> B8.hPutStrLn handle $ B8.pack "F\t" <> path <> B8.pack "\t" <> casPath
+formatAssetRecord :: BS.ByteString -> TreeEntry -> BS.ByteString
+formatAssetRecord path entry = case entry of
+  TreeDir -> BS.concat [dirPrefix, path, newline]
+  TreeEmpty -> BS.concat [emptyPrefix, path, newline]
+  TreeSymlink target -> BS.concat [symPrefix, path, tab, target, newline]
+  TreeFile casPath -> BS.concat [filePrefix, path, tab, casPath, newline]
+  where
+    dirPrefix = B8.pack "D\t"
+    emptyPrefix = B8.pack "E\t"
+    symPrefix = B8.pack "S\t"
+    filePrefix = B8.pack "F\t"
+    tab = B8.pack "\t"
+    newline = B8.pack "\n"

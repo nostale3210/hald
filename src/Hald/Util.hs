@@ -308,7 +308,7 @@ walkParallel n action root = do
   done <- Stm.newTVarIO False
   rootOs <- encodeFS root
 
-  let chunkSize = 64 :: Int
+  let chunkSize = 256 :: Int
 
       queueRoot = Stm.atomically $ do
         Stm.writeTQueue queue rootOs
