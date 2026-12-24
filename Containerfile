@@ -16,6 +16,7 @@ COPY CHANGELOG.md /hald-build/CHANGELOG.md
 COPY hald.cabal /hald-build/hald.cabal
 COPY LICENSE /hald-build/LICENSE
 COPY src /hald-build/src
+COPY app /hald-build/app
 
 RUN cd /hald-build && \
     source "$HOME/.ghcup/env" && \
