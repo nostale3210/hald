@@ -14,7 +14,7 @@ import Hald.Deployment qualified as Dep
 import Hald.Source.Types (SourceKind (..))
 import Hald.Util qualified as Util
 import System.Directory (copyFile, doesFileExist, findExecutable)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.Posix (modificationTime)
 import System.Posix.Files (getFileStatus)
 import UnliftIO.Async (concurrently)
@@ -98,12 +98,18 @@ findNativeBootArtifacts modulesDir bootDir = do
   bootNames <- Util.listDirSafe bootDir
   moduleKernels <- fmap concat $ mapM moduleKernel moduleDirs
   bootKernels <- fmap concat $ mapM bootKernel bootNames
-  candidates <- mapM completeCandidate (moduleKernels <> bootKernels)
+  blsPairs <- findBLSArtifacts bootDir
+  standardCandidates <-
+    mapM completeCandidate (moduleKernels <> bootKernels)
+  blsCandidates <-
+    mapM
+      (\(_, kernel, initrd) -> candidateWithInitrd kernel initrd)
+      blsPairs
   let ordered =
         reverse $
           sortOn
             (\(time, kernel, _) -> (time, kernel))
-            (mapMaybe id candidates)
+            (mapMaybe id (standardCandidates <> blsCandidates))
   return $ case ordered of
     ((_, kernel, initrd) : _) -> Just (kernel, initrd)
     [] -> Nothing
@@ -131,12 +137,32 @@ findNativeBootArtifacts modulesDir bootDir = do
           ]
       case mInitrd of
         Nothing -> return Nothing
-        Just initrd -> do
-          mStatus <- Util.safeCall $ getFileStatus kernel
-          return $
-            fmap
-              (\st -> (modificationTime st, kernel, initrd))
-              mStatus
+        Just initrd -> candidateWithInitrd kernel initrd
+
+    candidateWithInitrd kernel initrd = do
+      mStatus <- Util.safeCall $ getFileStatus kernel
+      return $
+        fmap
+          (\st -> (modificationTime st, kernel, initrd))
+          mStatus
+
+findBLSArtifacts :: FilePath -> IO [(FilePath, FilePath, FilePath)]
+findBLSArtifacts bootDir = do
+  linuxPaths <- Util.recursiveFileSearch bootDir "linux"
+  fmap concat $ mapM pairFor linuxPaths
+  where
+    pairFor linuxPath = do
+      let initrdPath = takeDirectory linuxPath </> "initrd"
+      initrdExists <- doesFileExist initrdPath
+      return $
+        if initrdExists
+          then
+            [ ( takeFileName (takeDirectory linuxPath),
+                linuxPath,
+                initrdPath
+              )
+            ]
+          else []
 
 firstExisting :: [FilePath] -> IO (Maybe FilePath)
 firstExisting paths = do
