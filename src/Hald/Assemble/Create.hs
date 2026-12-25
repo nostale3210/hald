@@ -56,7 +56,7 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
       Create.createSkeleton (Dep.identifier newDep) pbConf uki backend
 
       Util.printProgress msgCont "Syncing deployment usr..."
-      Create.syncDeploymentUsr sourceRoot pbConf newDep linkSource layerDirs
+      Create.syncDeploymentUsr sourceRoot pbConf newDep linkSource layerDirs se
 
       Util.printProgress msgCont "Syncing deployment etc..."
       Create.syncDeploymentEtc sourceRoot pbConf newDep
@@ -84,9 +84,6 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
 
     when se $ do
       Util.printProgress msgCont ("Relabeling deployment " <> show (Dep.identifier newDep) <> "...")
-      when (backend == Dep.Cas)
-        $ Lock.clearRecursiveImmutable
-        $ Dep.rootDirFor pbConf (Dep.identifier newDep) </> "usr"
       Util.relabelSeLinuxPath
         (Dep.rootDirFor pbConf (Dep.identifier newDep))
         "/etc/selinux/targeted/contexts/files/file_contexts"
@@ -94,6 +91,7 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
       when (backend == Dep.Cas) $ do
         Lock.setImmutable $ Dep.rootDirFor pbConf (Dep.identifier newDep) </> "empty"
         Lock.setImmutable $ Dep.rootDirFor pbConf (Dep.identifier newDep) </> "usr/.hald_dep"
+        Cas.restoreStoreFlagsFor pbConf newDep
 
     when sb $ do
       Util.printProgress msgCont ("Signing deployment " <> show (Dep.identifier newDep) <> " kernel...")
@@ -112,4 +110,6 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
 
     when gc $ performGC >> Asgc.deploymentGcAssembly pbConf msgCont
 
-    unless gc $ Cas.restoreStoreFlags pbConf
+    unless gc $
+      unless (se && backend == Dep.Cas) $
+        Cas.restoreStoreFlags pbConf

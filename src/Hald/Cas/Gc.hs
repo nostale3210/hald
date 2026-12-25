@@ -1,4 +1,10 @@
-module Hald.Cas.Gc (collectGarbage, restoreStoreFlags, enableFsVerityOnCas) where
+module Hald.Cas.Gc
+  ( collectGarbage,
+    restoreStoreFlags,
+    restoreStoreFlagsFor,
+    enableFsVerityOnCas,
+  )
+where
 
 import Control.Exception (IOException, bracket_, catch)
 import Control.Monad (filterM, when)
@@ -11,10 +17,10 @@ import Hald.Lock qualified as Lock
 import Hald.Space qualified as Space
 import Hald.Util (TreeAction (..), WalkStrategy (ParallelMax))
 import Hald.Util qualified as Util
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, removeDirectory, removeFile)
-import System.FilePath (makeRelative, (</>))
+import System.Directory (doesDirectoryExist, listDirectory, removeDirectory, removeFile)
+import System.FilePath (makeRelative, takeDirectory, (</>))
 import System.Posix.Files (isRegularFile)
-import UnliftIO.Async (pooledForConcurrently, pooledForConcurrently_)
+import UnliftIO.Async (pooledForConcurrently, pooledForConcurrently_, pooledMapConcurrently_)
 
 forEachCasObject ::
   Config.Config ->
@@ -37,14 +43,28 @@ restoreStoreFlags :: Config.Config -> IO ()
 restoreStoreFlags conf =
   forEachCasObject
     conf
-    ( \casPath -> do
-        pExists <- doesDirectoryExist casPath
-        when pExists $ Lock.setImmutable casPath
-    )
-    ( \casObj -> do
-        oExists <- doesFileExist casObj
-        when oExists $ Lock.setImmutable casObj
-    )
+    Lock.setImmutable
+    Lock.setImmutable
+
+restoreStoreFlagsFor :: Config.Config -> Dep.Deployment -> IO ()
+restoreStoreFlagsFor conf dep =
+  case Dep.rootDir dep of
+    Nothing -> return ()
+    Just root -> do
+      let assetMapPath = root </> "assetmap"
+      hasAssetMap <- Util.pathExists assetMapPath
+      if not hasAssetMap
+        then return ()
+        else do
+          mAssetMap <- AssetMap.loadAssetMap assetMapPath
+          case mAssetMap of
+            Nothing -> return ()
+            Just assetMap -> do
+              let casDir = Config.haldPath conf </> "objects"
+                  objects = [B8.unpack o | o <- HashSet.toList (AssetMap.referencedObjects assetMap)]
+                  prefixes = HashSet.toList $ HashSet.fromList $ map takeDirectory objects
+              pooledMapConcurrently_ (\o -> Lock.setImmutable (casDir </> o)) objects
+              pooledMapConcurrently_ (\p -> Lock.setImmutable (casDir </> p)) prefixes
 
 enableFsVerityOnCas :: Config.Config -> IO ()
 enableFsVerityOnCas conf = do

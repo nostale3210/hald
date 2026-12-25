@@ -1,11 +1,12 @@
 module Hald.Cas.Ingest
   ( ingestTree,
     deployTreeFromFile,
+    deployTreeFromFileKeepMutable,
   )
 where
 
 import Control.Exception (IOException, mask, onException, try)
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.ByteString.Char8 qualified as B8
 import Data.HashMap.Strict qualified as HashMap
 import Hald.Cas.AssetMap (TreeEntry (..))
@@ -94,7 +95,13 @@ findInLayers (dir : dirs) relPath = do
   if exists then return (Just candidate) else findInLayers dirs relPath
 
 deployTreeFromFile :: FilePath -> FilePath -> FilePath -> FilePath -> IO ()
-deployTreeFromFile casDir targetRoot emptyFile assetMapPath = do
+deployTreeFromFile = deployTreeFromFileWith True
+
+deployTreeFromFileKeepMutable :: FilePath -> FilePath -> FilePath -> FilePath -> IO ()
+deployTreeFromFileKeepMutable = deployTreeFromFileWith False
+
+deployTreeFromFileWith :: Bool -> FilePath -> FilePath -> FilePath -> FilePath -> IO ()
+deployTreeFromFileWith restoreImmutable casDir targetRoot emptyFile assetMapPath = do
   mAssetMap <- AssetMap.loadAssetMap assetMapPath
   case mAssetMap of
     Nothing -> Util.fatal ("Invalid entry in assetmap " <> assetMapPath)
@@ -103,7 +110,8 @@ deployTreeFromFile casDir targetRoot emptyFile assetMapPath = do
       pooledMapConcurrently_ (setFlagIfFile Lock.setMutable casDir) entries
       createDirectoryIfMissing True targetRoot
       pooledMapConcurrently_ (deployEntry casDir targetRoot emptyFile) entries
-      pooledMapConcurrently_ (setFlagIfFile Lock.setImmutable casDir) entries
+      when restoreImmutable $
+        pooledMapConcurrently_ (setFlagIfFile Lock.setImmutable casDir) entries
 
 setFlagIfFile :: (FilePath -> IO ()) -> FilePath -> (FilePath, TreeEntry) -> IO ()
 setFlagIfFile flag casDir entry = case entry of
