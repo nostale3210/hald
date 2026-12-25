@@ -1,5 +1,7 @@
 module Hald.Source.Container
   ( withPreparedRoot,
+    withMountedImage,
+    pullImageUri,
     updateSource,
     buildSource,
   )
@@ -11,22 +13,25 @@ import Hald.Source.Types (PreparedRoot (..))
 import Hald.Util qualified as Util
 import System.Process (callProcess, readProcess)
 
+withMountedImage :: String -> String -> (FilePath -> IO a) -> IO a
+withMountedImage containerName uri action =
+  bracket
+    (mountContainer containerName uri)
+    ( \_ -> do
+        umountContainer containerName
+        rmContainer containerName
+    )
+    action
+
 withPreparedRoot :: Config.Config -> Int -> (PreparedRoot -> IO a) -> IO a
 withPreparedRoot conf _ action =
-  bracket
-    (mountContainer "hald-root" (Config.containerUri conf))
-    ( \_ -> do
-        umountContainer "hald-root"
-        rmContainer "hald-root"
-    )
-    ( \mountPath -> do
-        layerDirs <- getLayerInfo "hald-root"
-        action
-          PreparedRoot
-            { preparedRootPath = mountPath,
-              preparedLayerDirs = layerDirs
-            }
-    )
+  withMountedImage "hald-root" (Config.containerUri conf) $ \mountPath -> do
+    layerDirs <- getLayerInfo "hald-root"
+    action
+      PreparedRoot
+        { preparedRootPath = mountPath,
+          preparedLayerDirs = layerDirs
+        }
 
 createContainer :: String -> String -> IO ()
 createContainer podName podUri =
@@ -43,7 +48,7 @@ mountContainer podName podUri = do
     `onException` rmContainer podName
 
 updateSource :: Config.Config -> IO Bool
-updateSource = pullImage
+updateSource conf = pullImageUri (Config.interactive conf) (Config.containerUri conf)
 
 buildSource :: Config.Config -> IO ()
 buildSource = buildImage
@@ -77,9 +82,8 @@ buildImage conf =
       ]
     Util.printInfo "Container build completed." (Config.interactive conf)
 
-pullImage :: Config.Config -> IO Bool
-pullImage conf = do
-  let uri = Config.containerUri conf
+pullImageUri :: Bool -> String -> IO Bool
+pullImageUri interactive uri = do
   curDigest <-
     Util.ioOrDefault "" $
       readProcess "podman" ["inspect", "--format", "'{{.Digest}}'", uri] []
@@ -87,11 +91,11 @@ pullImage conf = do
     Util.ioOrDefault "" $
       readProcess "skopeo" ["inspect", "--format", "'{{.Digest}}'", "docker://" <> uri] []
   if curDigest == upstrDigest
-    then Util.printInfo "Latest image already pulled" (Config.interactive conf) >> return False
+    then Util.printInfo "Latest image already pulled" interactive >> return False
     else do
-      Util.printInfo ("Pulling image " <> uri <> "...") (Config.interactive conf)
+      Util.printInfo ("Pulling image " <> uri <> "...") interactive
       Util.ioOrDie "Pulling image" $ callProcess "podman" ["pull", uri]
-      Util.printInfo "Image pull completed." (Config.interactive conf)
+      Util.printInfo "Image pull completed." interactive
       return True
 
 getLayerInfo :: String -> IO [FilePath]
