@@ -1,5 +1,6 @@
 module Hald.Source.Native
   ( withPreparedRoot,
+    prepareSource,
     updateSource,
     buildSource,
   )
@@ -7,6 +8,7 @@ where
 
 import Control.Monad (unless)
 import Hald.Config qualified as Config
+import Hald.Native.Payload qualified as Payload
 import Hald.Native.Sync qualified as NativeSync
 import Hald.Source.Types (PreparedRoot (..))
 import Hald.Util qualified as Util
@@ -25,6 +27,9 @@ withPreparedRoot conf _ action = do
       { preparedRootPath = root,
         preparedLayerDirs = [root]
       }
+
+prepareSource :: Config.Config -> Bool -> IO ()
+prepareSource = Payload.ensurePayload
 
 updateSource :: Config.Config -> IO Bool
 updateSource _ = return True

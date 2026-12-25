@@ -49,6 +49,7 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
           if build
             then Config.applyConfigKey conf ["containerUri", Config.localTag conf]
             else conf
+    Source.prepareSource pbConf up
     Source.withPreparedRoot pbConf (Dep.identifier newDep) $ \preparedRoot -> do
       let sourceRoot = Source.preparedRootPath preparedRoot
           layerDirs = Source.preparedLayerDirs preparedRoot
