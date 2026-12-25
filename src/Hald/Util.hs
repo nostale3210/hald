@@ -3,19 +3,19 @@ module Hald.Util where
 import Control.Concurrent (forkIO, getNumCapabilities, threadDelay)
 import Control.Concurrent qualified as Conc
 import Control.Concurrent.STM qualified as Stm
-import Control.Exception (IOException, catch, handle, try)
+import Control.Exception (IOException, bracket, catch, handle, try)
 import Control.Monad (forM_, forever, unless, void, when)
 import Data.ByteString.Char8 qualified as C
 import Data.Either (fromRight)
 import Data.List (isInfixOf, sort)
 import Data.Maybe (isJust)
-import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesDirectoryExist, doesPathExist, findExecutable, getSymbolicLinkTarget, listDirectory, removeFile)
+import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesDirectoryExist, doesPathExist, findExecutable, getSymbolicLinkTarget, listDirectory, removeFile, renameFile)
 import System.Directory.OsPath qualified as DirOs
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FileLock (SharedExclusive (Exclusive), lockFile, tryLockFile)
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.IO (hIsTerminalDevice, hPutStrLn, stderr, stdout)
+import System.IO (hClose, hIsTerminalDevice, hPutStrLn, openTempFile, stderr, stdout)
 import System.IO.Error (isDoesNotExistError)
 import System.OsPath (OsPath, decodeFS, encodeFS)
 import System.OsPath qualified as OsPath
@@ -405,3 +405,25 @@ mirrorFileEntry mapPath p _ = do
   let d = mapPath p
   ensureDirExists (takeDirectory d)
   copyFileWithMetadata p d
+
+withAtomicFile :: FilePath -> (FilePath -> IO ()) -> IO ()
+withAtomicFile destination action = do
+  let directory = takeDirectory destination
+  createDirectoryIfMissing True directory
+  bracket
+    (openTempFile directory ".hald.tmp")
+    ( \(tmpPath, tmpHandle) -> do
+        _ <- try @IOException $ hClose tmpHandle
+        _ <- try @IOException $ removeFile tmpPath
+        return ()
+    )
+    ( \(tmpPath, tmpHandle) -> do
+        hClose tmpHandle
+        action tmpPath
+        renameFile tmpPath destination
+    )
+
+installFile :: FilePath -> FilePath -> IO ()
+installFile source destination =
+  withAtomicFile destination $ \tmpPath ->
+    copyFileWithMetadata source tmpPath

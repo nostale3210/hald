@@ -5,16 +5,15 @@ module Hald.Native.Sync
 where
 
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO)
-import Control.Exception (IOException, onException, try)
+import Control.Exception (IOException, try)
 import Control.Monad (forM_, unless)
 import Data.List (sortOn)
 import Data.Set qualified as Set
 import Hald.Config qualified as Config
 import Hald.Util (TreeAction (..), WalkStrategy (..))
 import Hald.Util qualified as Util
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, removeDirectory, removeFile, renameFile)
-import System.FilePath (makeRelative, takeDirectory, (</>))
-import System.IO (hClose, hPutStr, openTempFile)
+import System.Directory (doesDirectoryExist, doesFileExist, removeDirectory, removeFile)
+import System.FilePath (makeRelative, (</>))
 import System.Posix.Files (FileStatus, isDirectory, isSymbolicLink)
 
 nativeMachineInputs :: [FilePath]
@@ -109,19 +108,9 @@ readManifest path = do
       return $ Set.fromList $ filter logicalPathValid $ lines content
 
 writeManifestAtomic :: FilePath -> Set.Set FilePath -> IO ()
-writeManifestAtomic path entries = do
-  let directory = takeDirectory path
-  createDirectoryIfMissing True directory
-  (tmpPath, handle) <- openTempFile directory ".nt.sync.tmp"
-  let cleanup = do
-        _ <- try @IOException $ hClose handle
-        _ <- try @IOException $ removeFile tmpPath
-        return ()
-      writeManifest = do
-        hPutStr handle (unlines (Set.toList entries))
-        hClose handle
-        renameFile tmpPath path
-  writeManifest `onException` cleanup
+writeManifestAtomic path entries =
+  Util.withAtomicFile path $ \tmpPath ->
+    writeFile tmpPath (unlines (Set.toList entries))
 
 removeStale :: Config.Config -> Set.Set FilePath -> Set.Set FilePath -> IO ()
 removeStale conf oldEntries newEntries =
