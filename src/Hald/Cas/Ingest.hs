@@ -5,7 +5,7 @@ module Hald.Cas.Ingest
   )
 where
 
-import Control.Exception (IOException, mask, onException, try)
+import Control.Exception (IOException, bracket, mask, try)
 import Control.Monad (unless, when)
 import Data.ByteString.Char8 qualified as B8
 import Data.HashMap.Strict qualified as HashMap
@@ -57,34 +57,36 @@ doHash srcPath relPath subDir layerDiffs casDir = do
   createDirectoryIfMissing True destDir
   Lock.setMutable destDir
   destExists <- doesFileExist destPath
-  unless destExists $ do
-    (tmpPath, tmpHandle) <- openTempFile destDir ".hald_tmp"
-    hClose tmpHandle
-    let removeTmp = Util.ioOrPass $ removeFile tmpPath
-
-        prepare = do
-          let layerPath = subDir </> relPath
-          mBacking <- findInLayers layerDiffs layerPath
-          case mBacking of
-            Just backing -> do
-              ok <- Lock.ficlone backing tmpPath
-              if ok
-                then Lock.copyMetadata srcPath tmpPath
-                else Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
-            Nothing -> Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
-
-        publish = mask $ \restore -> do
-          linkResult <- restore (try @IOException $ createLink tmpPath destPath)
-          case linkResult of
-            Right () -> do
-              removeTmp
-              Lock.enableFsVerity destPath
-              Lock.setImmutable destPath
-            Left err
-              | isAlreadyExistsError err -> removeTmp
-              | otherwise -> ioError err
-
-    (prepare >> publish) `onException` removeTmp
+  unless destExists $
+    mask $ \restore -> do
+      published <-
+        bracket
+          ( do
+              (tmpPath, tmpHandle) <- openTempFile destDir ".hald_tmp"
+              hClose tmpHandle
+              return tmpPath
+          )
+          (\tmpPath -> Util.ioOrPass $ removeFile tmpPath)
+          ( \tmpPath -> do
+              let layerPath = subDir </> relPath
+              mBacking <- findInLayers layerDiffs layerPath
+              case mBacking of
+                Just backing -> do
+                  ok <- Lock.ficlone backing tmpPath
+                  if ok
+                    then Lock.copyMetadata srcPath tmpPath
+                    else Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
+                Nothing -> Util.ioOrPass $ copyFileWithMetadata srcPath tmpPath
+              linkResult <- restore (try @IOException $ createLink tmpPath destPath)
+              case linkResult of
+                Right () -> return True
+                Left err
+                  | isAlreadyExistsError err -> return False
+                  | otherwise -> ioError err
+          )
+      when published $ do
+        Lock.enableFsVerity destPath
+        Lock.setImmutable destPath
   return (prefix </> hashStr)
 
 findInLayers :: [FilePath] -> FilePath -> IO (Maybe FilePath)

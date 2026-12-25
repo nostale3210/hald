@@ -7,7 +7,7 @@ module Hald.Source.Container
   )
 where
 
-import Control.Exception (bracket, onException)
+import Control.Exception (bracket, bracketOnError)
 import Hald.Config qualified as Config
 import Hald.Source.Types (PreparedRoot (..))
 import Hald.Util qualified as Util
@@ -40,12 +40,15 @@ createContainer podName podUri =
     (Util.runProcess_ "podman" ["create", "--replace", "--name", podName, podUri])
 
 mountContainer :: String -> String -> IO FilePath
-mountContainer podName podUri = do
-  createContainer podName podUri
-  Util.ioOrDie
-    "Mounting container"
-    (Util.quietReadProcess "podman" ["mount", podName] "")
-    `onException` rmContainer podName
+mountContainer podName podUri =
+  bracketOnError
+    (createContainer podName podUri)
+    (\_ -> rmContainer podName)
+    ( \_ ->
+        Util.ioOrDie
+          "Mounting container"
+          (Util.quietReadProcess "podman" ["mount", podName] "")
+    )
 
 updateSource :: Config.Config -> IO Bool
 updateSource conf = pullImageUri (Config.interactive conf) (Config.containerUri conf)
