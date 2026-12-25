@@ -64,6 +64,7 @@ library
     Hald.Native
     Hald.Native.Chroot
     Hald.Native.Init
+    Hald.Native.Payload
     Hald.Native.Sync
     Hald.Pe
     Hald.Source.Container
