@@ -53,6 +53,9 @@ library
     Hald.Cli
     Hald.Config
     Hald.Create
+    Hald.Create.Boot
+    Hald.Create.Deployment
+    Hald.Create.Sync
     Hald.Deployment
     Hald.Diff
     Hald.Fail

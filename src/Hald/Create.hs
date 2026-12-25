@@ -1,296 +1,32 @@
-module Hald.Create where
+module Hald.Create
+  ( createSkeleton,
+    syncDeploymentUsr,
+    syncDeploymentEtc,
+    normalizeDepEtcTimestamps,
+    syncSystemConfig,
+    getPackageDB,
+    writeLockfile,
+    placeBootFiles,
+    installUki,
+    createBootEntry,
+    setDefaultBootEntry,
+  )
+where
 
-import Control.Monad (filterM, forM_, when)
-import Data.List (nubBy)
-import Data.Maybe (fromMaybe, listToMaybe)
-import Hald.Cas qualified as Cas
-import Hald.Config qualified as Config
-import Hald.Deployment qualified as Dep
-import Hald.Lock qualified as Lock
-import Hald.Util (TreeAction (..), WalkStrategy (..))
-import Hald.Util qualified as Util
-import System.Directory (copyFile, doesDirectoryExist, doesFileExist, findExecutable, removeFile)
-import System.FilePath (makeRelative, takeDirectory, (</>))
-import System.Posix (modificationTime, setFileTimesHiRes, setSymbolicLinkTimesHiRes)
-import UnliftIO.Async (concurrently, pooledForConcurrently_)
-
-createSkeleton :: Int -> Config.Config -> Bool -> Dep.Backend -> IO ()
-createSkeleton depId conf uki backend =
-  Util.ensureDirExists (Dep.rootDirFor conf depId)
-    >> writeFile (Dep.rootDirFor conf depId <> "/backend") (show backend)
-    >> Util.createSymlink "usr/lib" (Dep.rootDirFor conf depId <> "/lib")
-    >> if uki
-      then Util.ensureDirExists (Config.ukiPath conf)
-      else Util.ensureDirExists (Config.bootPath conf </> show depId)
-
-createBootEntry :: Int -> Config.Config -> IO ()
-createBootEntry depId conf = do
-  Util.ensureDirExists $ Config.bootPath conf <> "/loader/entries"
-  bootTemplateExists <- Util.pathExists (Config.configPath conf <> "/boot.conf")
-  if bootTemplateExists
-    then do
-      templateContent <-
-        Util.ioOrDie "Reading boot entry template"
-          $ readFile
-          $ Config.configPath conf <> "/boot.conf"
-      Util.ioOrDie "Creating boot entry" $
-        writeFile
-          (Config.bootPath conf <> "/loader/entries/" <> show depId <> ".conf")
-          (generateBootEntry depId templateContent)
-    else Util.fatal $ "No boot entry template found, make sure it exists at " <> Config.configPath conf <> "/boot.conf"
-
-generateBootEntry :: Int -> String -> String
-generateBootEntry depId = Util.replaceString "INSERT_DEPLOYMENT" (show depId)
-
-syncSystemConfig :: Bool -> Config.Config -> Dep.Deployment -> FilePath -> IO ()
-syncSystemConfig dropState conf dep sourceRoot = do
-  let depPath = Dep.rootDirFor conf (Dep.identifier dep)
-      sysFiles = ["passwd", "shadow", "group", "gshadow"]
-  if dropState
-    then syncMinimumState depPath
-    else syncState depPath
-  Util.ioOrDie "Syncing system config" $
-    forM_ sysFiles $ \name ->
-      copyFile
-        (sourceRoot </> "etc" </> name)
-        (depPath <> "/.tmp." <> name)
-  forM_ sysFiles $ \name -> do
-    mergeFiles ("/etc/" <> name) (depPath <> "/.tmp." <> name) (depPath <> "/etc/" <> name)
-    removeTmpFile (depPath <> "/.tmp." <> name)
-
-removeTmpFile :: FilePath -> IO ()
-removeTmpFile file =
-  Util.pathExists file >>= \fileExists ->
-    when fileExists $
-      Util.catchInfoPrint
-        False
-        "Couldn't remove temporary files"
-        (removeFile file)
-
-mergeFileContents :: String -> String -> String
-mergeFileContents a b =
-  unlines . nubBy (\x y -> Util.takeUntil x ':' == Util.takeUntil y ':') . lines $
-    a <> b
-
-mergeFiles :: FilePath -> FilePath -> FilePath -> IO ()
-mergeFiles inputA inputB outputFile = do
-  contentA <- Util.ioOrDie "Reading merge file A" $ readFile inputA
-  contentB <- Util.ioOrDie "Reading merge file B" $ readFile inputB
-  Util.ioOrDie "Writing merged file"
-    $ writeFile outputFile
-    $ mergeFileContents contentA contentB
-
-syncMinimumState :: FilePath -> IO ()
-syncMinimumState =
-  syncSingleFile
-    ( words
-        ( "/etc/fstab /etc/crypttab /etc/locale.conf /etc/localtime "
-            <> "/etc/adjtime /etc/sudoers.d /etc/group /etc/gshadow /etc/subgid /etc/subuid "
-            <> "/etc/NetworkManager/system-connections /etc/vconsole.conf /etc/pki "
-            <> "/etc/firewalld /etc/environment /etc/hostname "
-            <> "/etc/X11/xorg.conf.d/00-keyboard.conf /etc/sudoers /etc/hald /etc/machine-id "
-        )
-    )
-
-syncState :: FilePath -> IO ()
-syncState depPath = do
-  let depEtc = depPath <> "/etc"
-  Util.ensureDirExists depEtc
-  destExists <- doesDirectoryExist depPath
-  when destExists $ do
-    let mapPath p = depPath <> p
-        action =
-          TreeAction
-            { dirAction = \_ _ -> return (),
-              symAction = \p s ->
-                when (modificationTime s /= 0) $
-                  Util.mirrorEntry mapPath p s,
-              fileAction = \p s ->
-                when (modificationTime s /= 0) $
-                  Util.mirrorEntry mapPath p s
-            }
-    Util.walkTree ParallelMax action "/etc"
-  syncMinimumState depPath
-
-syncSingleFile :: [FilePath] -> FilePath -> IO ()
-syncSingleFile files destination
-  | null files = return ()
-  | otherwise = do
-      destExists <- doesDirectoryExist destination
-      when destExists $ pooledForConcurrently_ files $ \p ->
-        Util.catchInfoPrint
-          False
-          ( "Some required files couldn't be synchronized: "
-              <> p
-              <> "\n"
-              <> "Manual intervention might be necessary"
-          )
-          (syncSingle p destination)
-
-syncSingle :: FilePath -> FilePath -> IO ()
-syncSingle path target = Util.mirrorTree Sequential path (\fp -> target <> fp)
-
-syncDeploymentUsr :: FilePath -> Config.Config -> Dep.Deployment -> Maybe Int -> [FilePath] -> IO ()
-syncDeploymentUsr sourceRoot conf dep linkSource layerDiffs = do
-  case Dep.backend dep of
-    Dep.Hardlink -> syncDeploymentUsrHardlink sourceRoot conf dep linkSource
-    Dep.Cas -> syncDeploymentUsrCas sourceRoot conf dep layerDiffs
-  Util.ensureDirExists
-    (Dep.rootDirFor conf (Dep.identifier dep) </> "usr/local")
-
-syncDeploymentUsrHardlink :: FilePath -> Config.Config -> Dep.Deployment -> Maybe Int -> IO ()
-syncDeploymentUsrHardlink sourceRoot conf dep linkSource = do
-  let depPath = Dep.rootDirFor conf (Dep.identifier dep)
-      depUsr = depPath <> "/usr"
-  Util.ensureDirExists depUsr
-  let rsyncArgs = ["-aHlx", sourceRoot <> "/usr/", depUsr <> "/"]
-      rsyncCmd = case linkSource of
-        Just src -> rsyncArgs <> ["--link-dest=../../" <> show src <> "/usr"]
-        Nothing -> rsyncArgs
-  Util.ioOrDie "Syncing deployment /usr" $ Util.runProcess_ "rsync" rsyncCmd
-  Util.ioOrDie "Writing deployment marker" $
-    writeFile (depPath <> "/usr/.hald_dep") (show (Dep.identifier dep))
-
-syncDeploymentUsrCas :: FilePath -> Config.Config -> Dep.Deployment -> [FilePath] -> IO ()
-syncDeploymentUsrCas sourceRoot conf dep layerDiffs = do
-  let depPath = Dep.rootDirFor conf (Dep.identifier dep)
-      casDir = Config.haldPath conf <> "/objects"
-      depUsr = depPath <> "/usr"
-      assetMapPath = depPath <> "/assetmap"
-      emptyFile = depPath <> "/empty"
-  Util.ensureDirExists casDir
-  Util.ensureDirExists depUsr
-  Util.ioOrDie "Creating canonical empty file" $ writeFile emptyFile ""
-  Cas.ingestTree sourceRoot "usr" casDir assetMapPath layerDiffs
-  Cas.deployTreeFromFile casDir depUsr emptyFile assetMapPath
-  Lock.setImmutable emptyFile
-  Util.ioOrDie "Writing deployment marker" $ do
-    let depMarker = depPath <> "/usr/.hald_dep"
-    writeFile depMarker (show (Dep.identifier dep))
-    Lock.setImmutable depMarker
-
-syncDeploymentEtc :: FilePath -> Config.Config -> Dep.Deployment -> IO ()
-syncDeploymentEtc sourceRoot conf dep = do
-  let depPath = Dep.rootDirFor conf (Dep.identifier dep)
-      depEtc = depPath <> "/etc"
-      sourceEtc = sourceRoot <> "/etc"
-  Util.ensureDirExists depEtc
-  Util.ioOrDie "Syncing deployment /etc" $ copyTree sourceEtc depEtc
-
-copyTree :: FilePath -> FilePath -> IO ()
-copyTree src dst = Util.mirrorTree ParallelMax src (\fp -> dst </> makeRelative src fp)
-
-normalizeDepEtcTimestamps :: Config.Config -> Dep.Deployment -> IO ()
-normalizeDepEtcTimestamps conf dep =
-  Util.walkTree Sequential action (Dep.rootDirFor conf (Dep.identifier dep) <> "/etc")
-  where
-    action =
-      TreeAction
-        { dirAction = \p _ -> setFileTimesHiRes p 0 0,
-          symAction = \p _ -> setSymbolicLinkTimesHiRes p 0 0,
-          fileAction = \p _ -> setFileTimesHiRes p 0 0
-        }
-
-writeLockfile :: Config.Config -> Dep.Deployment -> IO ()
-writeLockfile conf dep = do
-  let depId = Dep.identifier dep
-  Util.ioOrDie "Writing lockfile" $ writeFile (Dep.lockfileFor conf depId) ""
-
-modulePathSearch :: Config.Config -> Dep.Deployment -> FilePath -> IO FilePath
-modulePathSearch conf deployment target = do
-  let modulesDir = Dep.rootDirFor conf (Dep.identifier deployment) <> "/usr/lib/modules"
-  fast <- shallowModulePath modulesDir target
-  case fast of
-    Just p -> return p
-    Nothing ->
-      Util.recursiveFileSearch modulesDir target
-        >>= maybe
-          ( Util.fatalWith
-              ("No " <> target <> " found in deployment " <> show (Dep.identifier deployment))
-              ""
-          )
-          return
-          . listToMaybe
-
-shallowModulePath :: FilePath -> FilePath -> IO (Maybe FilePath)
-shallowModulePath modulesDir target = do
-  entries <- Util.listDirSafe modulesDir
-  hits <- filterM (\e -> doesFileExist (modulesDir </> e </> target)) entries
-  return $ fmap (\e -> modulesDir </> e </> target) (listToMaybe hits)
-
-fetchKernelInitrd :: Config.Config -> Dep.Deployment -> IO (FilePath, FilePath)
-fetchKernelInitrd conf deployment =
-  concurrently
-    (modulePathSearch conf deployment "vmlinuz")
-    (modulePathSearch conf deployment "initramfs.img")
-
-placeBootFiles :: Config.Config -> Dep.Deployment -> IO ()
-placeBootFiles conf deployment = do
-  (kernel, initrd) <- fetchKernelInitrd conf deployment
-  let bootComps = Dep.bootComponents deployment
-  case Dep.bootDir bootComps of
-    Just x -> do
-      copyFile kernel (x <> "/vmlinuz")
-      copyFile initrd (x <> "/initramfs.img")
-    Nothing -> Util.fatal $ "No boot directory supplied for deployment " <> show (Dep.identifier deployment)
-
-installUki :: Config.Config -> Dep.Deployment -> Maybe String -> IO ()
-installUki conf deployment mDigest = do
-  (kernel, initrd) <- fetchKernelInitrd conf deployment
-  templCmdline <-
-    Util.ioOrDie "Reading UKI cmdline"
-      $ readFile
-      $ Config.configPath conf <> "/cmdline"
-  let base =
-        Util.removeString "\n" $
-          Util.replaceString
-            "INSERT_DEPLOYMENT"
-            (show $ Dep.identifier deployment)
-            templCmdline
-      cmdline = case mDigest of
-        Nothing -> base
-        Just h -> base <> " hald.digest=" <> h
-  Util.printInfo ("UKI cmdline: " <> cmdline) (Config.interactive conf)
-  let bootComps = Dep.bootComponents deployment
-  case Dep.ukiPath bootComps of
-    Just x ->
-      Util.ioOrDie "Building UKI" $
-        Util.runProcess_
-          "ukify"
-          [ "build",
-            "--linux=" <> kernel,
-            "--initrd=" <> initrd,
-            "--cmdline=" <> cmdline,
-            "--output=" <> x
-          ]
-    Nothing -> Util.fatal $ "No UKI path supplied for deployment " <> show (Dep.identifier deployment)
-
-getPackageDB :: FilePath -> Config.Config -> Dep.Deployment -> IO ()
-getPackageDB sourceRoot conf dep =
-  Util.ioOrDie "Fetching package database" $
-    Util.ensureDirExists
-      ( Dep.rootDirFor conf (Dep.identifier dep)
-          <> "/"
-          <> takeDirectory (fromMaybe "" (Config.packageDB conf))
-      )
-      >> Util.runProcess_
-        "rsync"
-        [ "-a",
-          sourceRoot <> fromMaybe "" (Config.packageDB conf),
-          fromMaybe "" (Dep.rootDir dep) <> "/" <> takeDirectory (fromMaybe "" (Config.packageDB conf)) <> "/"
-        ]
-
-setDefaultBootEntry :: Int -> IO ()
-setDefaultBootEntry dep =
-  findExecutable "bootctl"
-    >>= maybe
-      (return ())
-      ( \_ ->
-          Util.catchInfoPrint
-            False
-            "Failed setting default boot entry"
-            ( Util.runProcess_
-                "bootctl"
-                ["set-default", "*" <> show dep <> "*"]
-            )
-      )
+import Hald.Create.Boot
+  ( createBootEntry,
+    installUki,
+    placeBootFiles,
+    setDefaultBootEntry,
+  )
+import Hald.Create.Deployment
+  ( createSkeleton,
+    getPackageDB,
+    writeLockfile,
+  )
+import Hald.Create.Sync
+  ( normalizeDepEtcTimestamps,
+    syncDeploymentEtc,
+    syncDeploymentUsr,
+    syncSystemConfig,
+  )
