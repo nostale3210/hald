@@ -1,11 +1,13 @@
 module Hald.Native.Payload
   ( payloadInstalled,
     installPayloadFrom,
+    ensurePayload,
   )
 where
 
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import Hald.Config qualified as Config
+import Hald.Source.Container qualified as Container
 import Hald.Util (TreeAction (..), WalkStrategy (..))
 import Hald.Util qualified as Util
 import System.Directory (copyFileWithMetadata, createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
@@ -64,6 +66,24 @@ installPayloadFrom conf mountRoot = do
   let files = fixedPayloadFiles <> [systemdServiceFile | useSystemd]
   forM_ files (installPayloadFile mountRoot nativeRoot)
   installDracutModule mountRoot nativeRoot useSystemd
+
+ensurePayload :: Config.Config -> Bool -> IO ()
+ensurePayload conf shouldUpdate = do
+  installed <- payloadInstalled conf
+  if shouldUpdate
+    then do
+      changed <-
+        Container.pullImageUri
+          (Config.interactive conf)
+          (Config.haldImage conf)
+      when (changed || not installed) installFromImage
+    else unless installed installFromImage
+  where
+    installFromImage =
+      Container.withMountedImage
+        "hald-payload"
+        (Config.haldImage conf)
+        (installPayloadFrom conf)
 
 detectSystemd :: FilePath -> IO Bool
 detectSystemd nativeRoot = do
