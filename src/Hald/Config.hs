@@ -32,7 +32,8 @@ data Config
     packageDB :: Maybe FilePath,
     maxThreads :: Int,
     rootSource :: SourceKind,
-    nativePaths :: [FilePath]
+    nativePaths :: [FilePath],
+    haldImage :: String
   }
 
 defaultConfig :: Config
@@ -53,7 +54,8 @@ defaultConfig =
       packageDB = Nothing,
       maxThreads = 9999,
       rootSource = OciImage,
-      nativePaths = []
+      nativePaths = [],
+      haldImage = "docker.io/nostale3210/hald-utils:latest"
     }
 
 usrLocalStatePath :: Config -> FilePath
@@ -136,6 +138,7 @@ updateSingleKey conf key val =
     "packageDB" -> conf {packageDB = Just val}
     "maxThreads" -> conf {maxThreads = fromMaybe (maxThreads conf) (readMaybe val)}
     "rootSource" -> conf {rootSource = selectRootSource val}
+    "haldImage" -> conf {haldImage = val}
     _ -> conf
 
 selectRootSource :: String -> SourceKind
