@@ -6,6 +6,7 @@ module Hald.Source
     prepareSource,
     updateSource,
     buildSource,
+    runUpdateHook,
   )
 where
 
@@ -46,3 +47,9 @@ buildSource conf =
   case Config.rootSource conf of
     OciImage -> Container.buildSource conf
     Native -> Native.buildSource conf
+
+runUpdateHook :: Config.Config -> Bool -> IO ()
+runUpdateHook conf shouldUpdate =
+  case Config.rootSource conf of
+    OciImage -> return ()
+    Native -> Native.runUpdateHook conf shouldUpdate

@@ -34,7 +34,8 @@ data Config
     maxThreads :: Int,
     rootSource :: SourceKind,
     nativePaths :: [FilePath],
-    haldImage :: String
+    haldImage :: String,
+    updateHook :: Maybe String
   }
 
 defaultConfig :: Config
@@ -56,7 +57,8 @@ defaultConfig =
       maxThreads = 9999,
       rootSource = OciImage,
       nativePaths = [],
-      haldImage = "docker.io/nostale3210/hald-utils:latest"
+      haldImage = "docker.io/nostale3210/hald-utils:latest",
+      updateHook = Nothing
     }
 
 usrLocalStatePath :: Config -> FilePath
@@ -176,6 +178,12 @@ setConfigValue conf key raw =
                 <> show raw
             )
     "haldImage" -> Right conf {haldImage = raw}
+    "updateHook" ->
+      Right
+        conf
+          { updateHook =
+              if null raw then Nothing else Just raw
+          }
     _ -> Left ("unknown configuration key: " <> key)
 
 parseInt :: String -> String -> (Int -> Config) -> Either String Config

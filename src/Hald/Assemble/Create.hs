@@ -55,6 +55,8 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
             else conf
     Source.prepareSource pbConf up
     Source.withPreparedRoot pbConf (Dep.identifier newDep) $ \preparedRoot -> do
+      Source.runUpdateHook pbConf up
+
       let sourceRoot = Source.preparedRootPath preparedRoot
           layerDirs = Source.preparedLayerDirs preparedRoot
 
