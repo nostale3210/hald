@@ -33,9 +33,12 @@ initNative conf mImage = do
         (Config.interactive conf)
     Just image -> do
       let imageConf =
-            Config.applyConfigKey
-              (Config.applyConfigKey conf ["rootSource", "oci"])
-              ["containerUri", image]
+            either error id $
+              Config.applyConfigPairs
+                conf
+                [ ("rootSource", "oci"),
+                  ("containerUri", image)
+                ]
       Source.withPreparedRoot imageConf 0 $ \preparedRoot -> do
         let containerRoot = Source.preparedRootPath preparedRoot
             mapPath path =

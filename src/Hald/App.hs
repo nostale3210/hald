@@ -24,11 +24,12 @@ assembleAction :: Cli.GlobalOpts -> IO ()
 assembleAction parser = do
   userConf <- Config.getUserConfig config
   interactive <- Util.checkInteractive
-  let config' =
+  let configResult = do
+        configured <- Config.applyUserConfig config userConf
         if interactive
-          then Config.applyConfigKey config ["interactive", show interactive]
-          else config
-      conf0 = Config.applyUserConfig config' userConf
+          then Config.setConfigValue configured "interactive" (show interactive)
+          else Right configured
+  conf0 <- either (Util.fatal . ("Invalid configuration: " <>)) return configResult
   Util.setSystemThreads (Config.maxThreads conf0)
   case Cli.optCommand parser of
     Cli.Dep a b c d e f g h _cas j ->
@@ -96,25 +97,28 @@ assembleAction parser = do
   where
     inhibit = not $ Cli.optSystemd parser
     config =
-      if Cli.optRootdir parser == "/"
-        then
-          Config.applyConfigKey
-            Config.defaultConfig
-            [ "containerUri",
-              Config.containerImage Config.defaultConfig
-                <> ":"
-                <> Config.containerTag Config.defaultConfig
-            ]
-        else
-          Config.applyConfigKeys
-            Config.defaultConfig
-            [ ["haldPath", Cli.optRootdir parser <> Config.haldPath Config.defaultConfig],
-              ["bootPath", Cli.optRootdir parser <> Config.bootPath Config.defaultConfig],
-              ["configPath", Cli.optRootdir parser <> Config.configPath Config.defaultConfig],
-              [ "containerUri",
-                Config.containerImage Config.defaultConfig
-                  <> ":"
-                  <> Config.containerTag Config.defaultConfig
-              ],
-              ["rootDir", Cli.optRootdir parser]
-            ]
+      either error id $
+        if Cli.optRootdir parser == "/"
+          then
+            Config.applyConfigPairs
+              Config.defaultConfig
+              [ ( "containerUri",
+                  Config.containerImage Config.defaultConfig
+                    <> ":"
+                    <> Config.containerTag Config.defaultConfig
+                )
+              ]
+          else
+            Config.applyConfigPairs
+              Config.defaultConfig
+              [ ("haldPath", Cli.optRootdir parser <> Config.haldPath Config.defaultConfig),
+                ("bootPath", Cli.optRootdir parser <> Config.bootPath Config.defaultConfig),
+                ("ukiPath", Cli.optRootdir parser <> Config.ukiPath Config.defaultConfig),
+                ("configPath", Cli.optRootdir parser <> Config.configPath Config.defaultConfig),
+                ( "containerUri",
+                  Config.containerImage Config.defaultConfig
+                    <> ":"
+                    <> Config.containerTag Config.defaultConfig
+                ),
+                ("rootDir", Cli.optRootdir parser)
+              ]

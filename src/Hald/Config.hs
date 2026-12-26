@@ -1,7 +1,8 @@
 module Hald.Config where
 
 import Control.Exception (IOException, catch)
-import Data.Maybe (fromMaybe)
+import Control.Monad (foldM)
+import Data.Char (isSpace)
 import Data.Set qualified as Set
 import Hald.Source.Types (SourceKind (..))
 import Hald.Util qualified as Util
@@ -84,74 +85,117 @@ getUserConfig conf = do
         )
     else return ""
 
-applyUserConfig :: Config -> String -> Config
-applyUserConfig conf userConf =
-  let confLines = lines userConf
-      confKeys = map words confLines
-   in applyConfigKeys conf confKeys
+applyUserConfig :: Config -> String -> Either String Config
+applyUserConfig conf content =
+  foldM applyLine conf (zip [1 :: Int ..] (lines content))
+  where
+    applyLine current (lineNo, line) =
+      let stripped = trim line
+       in case stripped of
+            [] -> Right current
+            ('#' : _) -> Right current
+            _ ->
+              case parseConfigLine line of
+                Left err -> Left (loc lineNo <> err)
+                Right (key, value) ->
+                  case setConfigValue current key value of
+                    Left err -> Left (loc lineNo <> err)
+                    Right updated -> Right updated
+    loc lineNo = "hald.conf:" <> show lineNo <> ": "
 
-applyConfigKeys :: Config -> [[String]] -> Config
-applyConfigKeys = foldl' applyConfigKey
+applyConfigPairs :: Config -> [(String, String)] -> Either String Config
+applyConfigPairs = foldM (\conf (key, value) -> setConfigValue conf key value)
 
-applyConfigKey :: Config -> [String] -> Config
-applyConfigKey conf [] = conf
-applyConfigKey conf (key : values)
-  | key == "nativePaths" =
-      conf
-        { nativePaths =
-            Set.toList
-              ( Set.fromList
-                  (nativePaths conf <> filter (/= "=") values)
-              )
-        }
-  | otherwise = updateSingleKey conf key (last (key : values))
+parseConfigLine :: String -> Either String (String, String)
+parseConfigLine line =
+  case break (== '=') line of
+    (_, []) -> Left "missing '='"
+    (lhsRaw, _ : rhsRaw) ->
+      let key = trim lhsRaw
+          value = trim rhsRaw
+       in if null key
+            then Left "empty configuration key"
+            else
+              if any isSpace key
+                then Left ("configuration key contains whitespace: " <> show key)
+                else Right (key, value)
 
-updateSingleKey :: Config -> String -> String -> Config
-updateSingleKey conf key val =
+trim :: String -> String
+trim = dropWhile isSpace . reverse . dropWhile isSpace . reverse
+
+setConfigValue :: Config -> String -> String -> Either String Config
+setConfigValue conf key raw =
   case key of
-    "haldPath" -> conf {haldPath = val}
-    "bootPath" -> conf {bootPath = val}
-    "ukiPath" -> conf {ukiPath = val}
-    "configPath" -> conf {configPath = val}
+    "nativePaths" ->
+      Right
+        conf
+          { nativePaths =
+              Set.toList
+                (Set.fromList (nativePaths conf <> words raw))
+          }
+    "haldPath" -> Right conf {haldPath = raw}
+    "bootPath" -> Right conf {bootPath = raw}
+    "ukiPath" -> Right conf {ukiPath = raw}
+    "configPath" -> Right conf {configPath = raw}
     "containerImage" ->
-      applyConfigKey
-        (conf {containerImage = val})
-        [ "containerUri",
-          val
-            <> ":"
-            <> containerTag conf
-        ]
+      Right
+        conf
+          { containerImage = raw,
+            containerUri = raw <> ":" <> containerTag conf
+          }
     "containerTag" ->
-      applyConfigKey
-        (conf {containerTag = val})
-        [ "containerUri",
-          containerImage conf
-            <> ":"
-            <> val
-        ]
-    "containerUri" -> conf {containerUri = val}
-    "localTag" -> conf {localTag = val}
-    "keepDeps" -> conf {keepDeps = fromMaybe (keepDeps conf) (readMaybe val)}
-    "rootDir" -> conf {rootDir = val}
-    "interactive" -> conf {interactive = fromMaybe (interactive conf) (readMaybe val)}
-    "packageManager" -> conf {packageManager = selectPm val}
-    "packageDB" -> conf {packageDB = Just val}
-    "maxThreads" -> conf {maxThreads = fromMaybe (maxThreads conf) (readMaybe val)}
-    "rootSource" -> conf {rootSource = selectRootSource val}
-    "haldImage" -> conf {haldImage = val}
-    _ -> conf
+      Right
+        conf
+          { containerTag = raw,
+            containerUri = containerImage conf <> ":" <> raw
+          }
+    "containerUri" -> Right conf {containerUri = raw}
+    "localTag" -> Right conf {localTag = raw}
+    "keepDeps" -> parseInt key raw (\value -> conf {keepDeps = value})
+    "rootDir" -> Right conf {rootDir = raw}
+    "interactive" ->
+      case readMaybe raw of
+        Just value -> Right conf {interactive = value}
+        Nothing -> Left ("invalid boolean for " <> key <> ": " <> show raw)
+    "packageManager" ->
+      case parsePackageManager raw of
+        Just value -> Right conf {packageManager = value}
+        Nothing ->
+          Left
+            ( "invalid packageManager (expected apk, pacman, rpm, or xbps): "
+                <> show raw
+            )
+    "packageDB" -> Right conf {packageDB = Just raw}
+    "maxThreads" -> parseInt key raw (\value -> conf {maxThreads = value})
+    "rootSource" ->
+      case parseRootSource raw of
+        Just value -> Right conf {rootSource = value}
+        Nothing ->
+          Left
+            ( "invalid rootSource (expected oci or native): "
+                <> show raw
+            )
+    "haldImage" -> Right conf {haldImage = raw}
+    _ -> Left ("unknown configuration key: " <> key)
 
-selectRootSource :: String -> SourceKind
-selectRootSource source =
-  case source of
-    "native" -> Native
-    _ -> OciImage
+parseInt :: String -> String -> (Int -> Config) -> Either String Config
+parseInt key raw update =
+  case readMaybe raw of
+    Just value -> Right (update value)
+    Nothing -> Left ("invalid integer for " <> key <> ": " <> show raw)
 
-selectPm :: String -> PackageManager
-selectPm strMgr =
-  case strMgr of
-    "apk" -> Apk
-    "pacman" -> Pacman
-    "rpm" -> Rpm
-    "xbps" -> Xbps
-    _ -> Unknown
+parsePackageManager :: String -> Maybe PackageManager
+parsePackageManager raw =
+  case raw of
+    "apk" -> Just Apk
+    "pacman" -> Just Pacman
+    "rpm" -> Just Rpm
+    "xbps" -> Just Xbps
+    _ -> Nothing
+
+parseRootSource :: String -> Maybe SourceKind
+parseRootSource raw =
+  case raw of
+    "oci" -> Just OciImage
+    "native" -> Just Native
+    _ -> Nothing

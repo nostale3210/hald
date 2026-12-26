@@ -47,7 +47,11 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
     when build $ Source.buildSource conf
     let pbConf =
           if build
-            then Config.applyConfigKey conf ["containerUri", Config.localTag conf]
+            then
+              either error id $
+                Config.applyConfigPairs
+                  conf
+                  [("containerUri", Config.localTag conf)]
             else conf
     Source.prepareSource pbConf up
     Source.withPreparedRoot pbConf (Dep.identifier newDep) $ \preparedRoot -> do
