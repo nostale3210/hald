@@ -5,21 +5,15 @@
 copy_exec /usr/bin/hald /usr/bin
 copy_exec /usr/bin/move-mount /usr/bin
 copy_exec /usr/bin/bash /usr/bin
-copy_exec /usr/bin/find /usr/bin
 copy_exec /usr/bin/cat /usr/bin
 copy_exec /usr/bin/chattr /usr/bin
-copy_exec /usr/bin/dirname /usr/bin
-copy_exec /usr/bin/echo /usr/bin
-copy_exec /usr/bin/id /usr/bin
+copy_exec /usr/bin/grep /usr/bin
+copy_exec /usr/bin/mkdir /usr/bin
 copy_exec /usr/bin/mount /usr/bin
 copy_exec /usr/bin/mountpoint /usr/bin
-copy_exec /usr/bin/mv /usr/bin
-copy_exec /usr/bin/printf /usr/bin
-copy_exec /usr/bin/rm /usr/bin
-copy_exec /usr/bin/umount /usr/bin
-copy_exec /usr/bin/sleep /usr/bin
-copy_exec /usr/bin/tr /usr/bin
 copy_exec /usr/bin/sed /usr/bin
+copy_exec /usr/bin/tr /usr/bin
+copy_exec /usr/bin/umount /usr/bin
 
 copy_exec /etc/crypttab /etc
 

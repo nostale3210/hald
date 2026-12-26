@@ -19,7 +19,12 @@ install() {
     inst_multiple /usr/libexec/hald-boot.sh \
         "$systemdsystemunitdir"/hald-boot.service \
         hald \
-        move-mount
+        move-mount \
+        mount \
+        umount \
+        mountpoint \
+        chattr \
+        mkdir
 
     $SYSTEMCTL -q --root "$initdir" enable hald-boot.service
 

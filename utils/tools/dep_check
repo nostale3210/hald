@@ -38,7 +38,6 @@ declare -n setup_dep=setup_deps
 
 swap_deps=(
     "man:chattr"
-    "exch:"
     "mount:"
     "mv:"
     "umount:"
@@ -80,7 +79,6 @@ declare -n init_hald=init_halds
 
 up_bootloaders=(
     "cp:"
-    "exch:"
     "mkdir:"
     "podman:"
     "rm:"

@@ -18,7 +18,12 @@ install() {
 
     inst_multiple /usr/libexec/hald-boot.sh \
         hald \
-        move-mount
+        move-mount \
+        mount \
+        umount \
+        mountpoint \
+        chattr \
+        mkdir
 
     inst_hook pre-pivot 40 "$moddir/hald-hook.sh"
 
