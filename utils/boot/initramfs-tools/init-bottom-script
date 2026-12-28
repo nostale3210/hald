@@ -1,21 +1,58 @@
 #!/bin/sh
 
-PREREQ=""
-prereqs()
-{
-    echo "$PREREQ"
+PREREQ="udev"
+prereqs() {
+	echo "$PREREQ"
 }
 case $1 in
 prereqs)
-    prereqs
-    exit 0
-    ;;
+	prereqs
+	exit 0
+	;;
 esac
 
-mount -o remount,rw "$rootmnt"
-[ ! -d "$rootmnt/usr" ] && chattr -i "$rootmnt/" && mkdir -p "$rootmnt/usr"
-[ ! -d "$rootmnt/etc" ] && chattr -i "$rootmnt/" && mkdir -p "$rootmnt/etc"
+. /scripts/functions
 
-deployment="$(cat /proc/cmdline | tr " " "\n" | grep -E "(hald|ald).boot=" | sed "s/.*boot=\(.*\)/\1/")"
+[ -n "${rootmnt:-}" ] || panic "hald: rootmnt is not set"
 
-hald activate "$deployment" --rootd "$rootmnt"
+mount -o remount,rw "$rootmnt" || panic "hald: failed to remount root read-write"
+
+ensure_dir() {
+	[ -d "$1" ] && return 0
+	chattr -i "$rootmnt/" 2>/dev/null || true
+	mkdir -p "$1" || panic "hald: failed to create $1"
+}
+
+ensure_dir "$rootmnt/usr"
+ensure_dir "$rootmnt/etc"
+
+cmdline=""
+read -r cmdline </proc/cmdline || true
+
+deployment=""
+digest=""
+set -f
+for arg in $cmdline; do
+	case $arg in
+	hald.boot=*)
+		deployment=${arg#*=}
+		;;
+	hald.digest=*)
+		digest=${arg#*=}
+		;;
+	esac
+done
+set +f
+
+if [ -z "$deployment" ]; then
+	printf "No deployment specified! Exiting!\n"
+	exit 0
+fi
+
+if [ -n "$digest" ]; then
+	hald activate "$deployment" --digest "$digest" --rootd "$rootmnt" ||
+		panic "hald: failed to activate deployment $deployment"
+else
+	hald activate "$deployment" --rootd "$rootmnt" ||
+		panic "hald: failed to activate deployment $deployment"
+fi

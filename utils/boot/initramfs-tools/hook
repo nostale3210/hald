@@ -1,20 +1,26 @@
 #!/bin/sh
 
+set -e
+
+[ "$1" = "prereqs" ] && exit 0
+
 . /usr/share/initramfs-tools/hook-functions
 
 copy_exec /usr/bin/hald /usr/bin
-copy_exec /usr/bin/move-mount /usr/bin
-copy_exec /usr/bin/bash /usr/bin
-copy_exec /usr/bin/cat /usr/bin
 copy_exec /usr/bin/chattr /usr/bin
-copy_exec /usr/bin/grep /usr/bin
 copy_exec /usr/bin/mkdir /usr/bin
 copy_exec /usr/bin/mount /usr/bin
 copy_exec /usr/bin/mountpoint /usr/bin
-copy_exec /usr/bin/sed /usr/bin
-copy_exec /usr/bin/tr /usr/bin
 copy_exec /usr/bin/umount /usr/bin
 
-copy_exec /etc/crypttab /etc
+mount_help=$(/usr/bin/mount --help 2>&1 || true)
+case $mount_help in
+*--beneath*) ;;
+*) copy_exec /usr/bin/move-mount /usr/bin ;;
+esac
+
+if [ -f /etc/crypttab ] && [ ! -e "${DESTDIR}/etc/crypttab" ]; then
+	copy_file config /etc/crypttab /etc
+fi
 
 manual_add_modules overlay
