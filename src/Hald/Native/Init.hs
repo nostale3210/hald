@@ -7,14 +7,15 @@ where
 import Control.Monad (forM_, unless, when)
 import Hald.Config qualified as Config
 import Hald.Lock qualified as Lock
+import Hald.Native.Payload qualified as Payload
 import Hald.Source qualified as Source
 import Hald.Util (WalkStrategy (..))
 import Hald.Util qualified as Util
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, removePathForcibly)
 import System.FilePath (makeRelative, (</>))
 
-initNative :: Config.Config -> Maybe FilePath -> IO ()
-initNative conf mImage = do
+initNative :: Config.Config -> Maybe FilePath -> Bool -> IO ()
+initNative conf mImage noPayload = do
   let nativeRoot = Config.nativeRootPath conf
   rootExists <- doesDirectoryExist nativeRoot
   pathExists <- Util.pathExists nativeRoot
@@ -27,10 +28,7 @@ initNative conf mImage = do
   Util.ioOrDie "Initializing native root" $
     createDirectoryIfMissing True nativeRoot
   case mImage of
-    Nothing ->
-      Util.printInfo
-        ("Native root initialized at " <> nativeRoot)
-        (Config.interactive conf)
+    Nothing -> return ()
     Just image -> do
       let imageConf =
             either error id $
@@ -47,6 +45,14 @@ initNative conf mImage = do
                     then nativeRoot
                     else nativeRoot </> rel
         Util.mirrorTree ParallelMax containerRoot mapPath
+  unless noPayload $ do
+    Util.printInfo
+      "Installing hald payload..."
+      (Config.interactive conf)
+    Payload.ensurePayload conf False
+  Util.printInfo
+    ("Native root initialized at " <> nativeRoot)
+    (Config.interactive conf)
 
 resetNative :: Config.Config -> IO ()
 resetNative conf = do

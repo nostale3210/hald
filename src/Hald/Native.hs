@@ -23,7 +23,7 @@ runNative conf commandArgs = do
   Sync.syncMachineInputs conf
   Chroot.runNative conf commandArgs
 
-initNative :: Config.Config -> Maybe FilePath -> IO ()
+initNative :: Config.Config -> Maybe FilePath -> Bool -> IO ()
 initNative = Init.initNative
 
 resetNative :: Config.Config -> IO ()

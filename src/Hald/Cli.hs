@@ -46,7 +46,7 @@ data CasCommand = CasGc | CasFsverity | CasVerify Int
 
 data NativeCommand
   = NativeRun [String]
-  | NativeInit (Maybe FilePath)
+  | NativeInit (Maybe FilePath) Bool
   | NativeReset
 
 data Command
@@ -251,6 +251,10 @@ nativeInitOptions =
               <> metavar "IMAGE"
               <> help "Initialize native root from an OCI image"
           )
+      )
+    <*> switch
+      ( long "no-payload"
+          <> help "Skip installing the hald payload into the native root"
       )
 
 nativeResetCommand :: Mod CommandFields NativeCommand

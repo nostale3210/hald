@@ -86,10 +86,10 @@ assembleAction parser = do
         Asm.withHaldStoreUnmounted conf0 Lock.Simple $ do
           exitCode <- Native.runNative conf0 commandArgs
           exitWith exitCode
-    Cli.Native (Cli.NativeInit mImage) ->
+    Cli.Native (Cli.NativeInit mImage noPayload) ->
       Asm.withRootful conf0 inhibit (return Nothing) $ \_ _ ->
         Asm.withHaldStoreUnmounted conf0 Lock.Simple $
-          Native.initNative conf0 mImage
+          Native.initNative conf0 mImage noPayload
     Cli.Native Cli.NativeReset ->
       Asm.withRootful conf0 inhibit (return Nothing) $ \_ _ ->
         Asm.withHaldStoreUnmounted conf0 Lock.Simple $
