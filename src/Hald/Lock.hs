@@ -122,6 +122,15 @@ copyMetadata src dst = do
   setFileMode dst (fileMode st)
   Util.ioOrPass $ setFileTimesHiRes dst (accessTimeHiRes st) (modificationTimeHiRes st)
 
+data FsVerityMeasurement
+  = FsVerityMeasured BS.ByteString
+  | FsVerityNotEnabled
+  | FsVerityUnsupported
+
+isFsVerityUnsupportedErrno :: Errno -> Bool
+isFsVerityUnsupportedErrno e =
+  e `elem` [eNOSYS, eNOTTY, eOPNOTSUPP]
+
 enableFsVerity :: FilePath -> IO ()
 enableFsVerity path =
   Util.ioOrPass $
@@ -141,31 +150,35 @@ enableFsVerity path =
               r <- c_ioctl_ptr fd fsIocEnableVerity arg
               when (r < 0) $ do
                 e <- getErrno
-                unless (e `elem` silentErrnos) $
+                unless (e == eEXIST || isFsVerityUnsupportedErrno e) $
                   Util.printInfo ("fsverity enable failed on " <> path <> "; errno " <> show (errnoCode e)) False
   where
     fsverityArgSizeInt = 128 :: Int
     verityVersion = 1 :: CUInt
     verityHashAlgSha256 = 1 :: CUInt
-    silentErrnos = [eEXIST, eNOSYS, eNOTTY, eOPNOTSUPP]
     errnoCode (Errno n) = fromIntegral n
     closeWhenOpen fd
       | fd >= 0 = void $ c_close fd
       | otherwise = return ()
 
-measureFsVerity :: FilePath -> IO (Maybe BS.ByteString)
+measureFsVerity :: FilePath -> IO FsVerityMeasurement
 measureFsVerity path =
   bracket (openRead path) c_close $ \fd ->
     if fd < 0
-      then return Nothing
+      then return FsVerityNotEnabled
       else allocaBytes 36 $ \arg -> do
         fillBytes arg 0 36
         pokeByteOff arg 0 verityVersion
         pokeByteOff arg 2 digestSize
         r <- c_ioctl_ptr fd fsIocMeasureVerity arg
         if r == 0
-          then Just <$> BS.packCStringLen (castPtr (arg `plusPtr` 4), 32)
-          else return Nothing
+          then FsVerityMeasured <$> BS.packCStringLen (castPtr (arg `plusPtr` 4), 32)
+          else do
+            e <- getErrno
+            return $
+              if isFsVerityUnsupportedErrno e
+                then FsVerityUnsupported
+                else FsVerityNotEnabled
   where
     verityVersion = 1 :: Word16
     digestSize = 32 :: Word16

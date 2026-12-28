@@ -30,9 +30,10 @@ getDeploymentDigest conf dep = do
   where
     verifyObject obj = do
       let path = Config.haldPath conf </> "objects" </> B8.unpack obj
-      mDigest <- Lock.measureFsVerity path
-      case mDigest of
-        Nothing -> do
+      measurement <- Lock.measureFsVerity path
+      case measurement of
+        Lock.FsVerityMeasured digest -> return $ Just digest
+        Lock.FsVerityNotEnabled -> do
           Util.printInfo ("File lacks fsverity: " <> path) (Config.interactive conf)
           return Nothing
-        Just digest -> return $ Just digest
+        Lock.FsVerityUnsupported -> return Nothing
