@@ -110,9 +110,6 @@ deploymentCreationAssembly act build keep gc up se conf msgCont newDep sb uki ha
             Util.signKernel (Config.bootPath pbConf) (Dep.identifier newDep) "/vmlinuz"
       unless signingSuccess (Util.printInfo "Signing kernel failed!" (Config.interactive pbConf))
 
-    Util.printProgress msgCont "Setting default bootloader entry..."
-    Create.setDefaultBootEntry (Dep.identifier newDep)
-
     when act $ Asac.deploymentActivationAssembly pbConf Nothing msgCont newDep
 
     when gc $ performGC >> Asgc.deploymentGcAssembly pbConf msgCont

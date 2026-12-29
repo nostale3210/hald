@@ -9,7 +9,6 @@ module Hald.Create
     placeBootFiles,
     installUki,
     createBootEntry,
-    setDefaultBootEntry,
   )
 where
 
@@ -17,7 +16,6 @@ import Hald.Create.Boot
   ( createBootEntry,
     installUki,
     placeBootFiles,
-    setDefaultBootEntry,
   )
 import Hald.Create.Deployment
   ( createSkeleton,

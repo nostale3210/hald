@@ -2,7 +2,6 @@ module Hald.Create.Boot
   ( createBootEntry,
     placeBootFiles,
     installUki,
-    setDefaultBootEntry,
   )
 where
 
@@ -13,7 +12,7 @@ import Hald.Config qualified as Config
 import Hald.Deployment qualified as Dep
 import Hald.Source.Types (SourceKind (..))
 import Hald.Util qualified as Util
-import System.Directory (copyFile, doesFileExist, findExecutable)
+import System.Directory (copyFile, doesFileExist)
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.Posix (modificationTime)
 import System.Posix.Files (getFileStatus)
@@ -209,18 +208,3 @@ installUki conf deployment mDigest = do
             "--output=" <> x
           ]
     Nothing -> Util.fatal $ "No UKI path supplied for deployment " <> show (Dep.identifier deployment)
-
-setDefaultBootEntry :: Int -> IO ()
-setDefaultBootEntry dep =
-  findExecutable "bootctl"
-    >>= maybe
-      (return ())
-      ( \_ ->
-          Util.catchInfoPrint
-            False
-            "Failed setting default boot entry"
-            ( Util.runProcess_
-                "bootctl"
-                ["set-default", "*" <> show dep <> "*"]
-            )
-      )
